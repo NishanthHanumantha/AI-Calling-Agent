@@ -3,6 +3,8 @@ import re
 import math
 import html
 import traceback
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import fitz
 import requests
 from dotenv import load_dotenv
@@ -125,6 +127,7 @@ conversation_memory = {
     "customer_place": None,
     "customer_name": None,
     "awaiting_name": False,
+    "name_reasked": False,
     "opening_text": "",
     "customer_bedrooms": None,
     "config_prompted": False,
@@ -539,6 +542,143 @@ def chosen_day(text):
     if prefix:
         return f"{prefix} {day}"
     return day
+
+
+_MONTHS = (
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+)
+_CLOCK_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+}
+
+
+def _calendar_day(text):
+    """15 December, or December 15, kept as a visit day."""
+    months = "|".join(_MONTHS)
+    low = (text or "").lower()
+    match = re.search(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({months})\b", low)
+    if match:
+        return f"{int(match.group(1))} {match.group(2).capitalize()}"
+    match = re.search(rf"\b({months})\s+(\d{{1,2}})(?:st|nd|rd|th)?\b", low)
+    if match:
+        return f"{int(match.group(2))} {match.group(1).capitalize()}"
+    return None
+
+
+_WEEKDAYS = {
+    "monday": 0,
+    "tuesday": 1,
+    "wednesday": 2,
+    "thursday": 3,
+    "friday": 4,
+    "saturday": 5,
+    "sunday": 6,
+}
+
+
+def _call_date():
+    """The date of the call in India, including a late evening."""
+    return datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+
+def _date_label(day):
+    return f"{day.day} {day.strftime('%B')}"
+
+
+def _dated_from_named(named, call_date):
+    """Saturday on 30 November is 5 December. Today stays the call date."""
+    low = (named or "").lower().strip()
+    if low == "today":
+        return _date_label(call_date)
+    if low == "tomorrow":
+        return _date_label(call_date + timedelta(days=1))
+    word = low.split()[-1] if low else ""
+    if word not in _WEEKDAYS:
+        return named
+    ahead = (_WEEKDAYS[word] - call_date.weekday()) % 7
+    return _date_label(call_date + timedelta(days=ahead))
+
+
+def _visit_day_label(text):
+    """A weekday becomes the call's date. A spoken calendar date stays as said."""
+    named = chosen_day(text)
+    if named:
+        return _dated_from_named(named, _call_date())
+    return _calendar_day(text)
+
+
+def _format_clock(hour, minute, marker):
+    if hour > 23 or minute > 59 or hour < 0 or minute < 0:
+        return None
+    if marker == "pm" and 13 <= hour <= 23:
+        hour -= 12
+    elif marker == "am" and hour == 0:
+        hour = 12
+    elif marker == "am" and hour > 12:
+        hour -= 12
+    elif not marker:
+        if hour == 0:
+            hour, marker = 12, "am"
+        elif hour == 12:
+            marker = "pm"
+        elif hour > 12:
+            hour -= 12
+            marker = "pm"
+        elif hour >= 8:
+            marker = "am"
+        else:
+            marker = "pm"
+    if not 1 <= hour <= 12:
+        return None
+    return f"{hour}:{minute:02d} {marker.upper()}"
+
+
+def chosen_time(text):
+    """A clock time from the sentence. Any hour counts, not only the old four slots."""
+    months = "|".join(_MONTHS)
+    low = (text or "").lower()
+    low = low.replace("a.m.", "am").replace("p.m.", "pm").replace("a.m", "am").replace("p.m", "pm")
+    low = re.sub(r"\ba\s+m\b", "am", low)
+    low = re.sub(r"\bp\s+m\b", "pm", low)
+    low = re.sub(rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:{months})\b", " ", low)
+    low = re.sub(rf"\b(?:{months})\s+\d{{1,2}}(?:st|nd|rd|th)?\b", " ", low)
+    if re.search(r"\b(pm|evening|afternoon|night)\b", low):
+        marker = "pm"
+    elif re.search(r"\b(am|morning|forenoon)\b", low):
+        marker = "am"
+    else:
+        marker = ""
+    match = re.search(r"\b(\d{1,2})\s*[:.]\s*(\d{2})\b", low)
+    if match:
+        return _format_clock(int(match.group(1)), int(match.group(2)), marker)
+    words = "|".join(_CLOCK_WORDS)
+    match = re.search(rf"\b({words})\s+thirty\b", low)
+    if match:
+        return _format_clock(_CLOCK_WORDS[match.group(1)], 30, marker)
+    if marker:
+        match = re.search(r"\b(\d{1,2})\b", low)
+        if match and 1 <= int(match.group(1)) <= 12:
+            return _format_clock(int(match.group(1)), 0, marker)
+        match = re.search(rf"\b({words})\b", low)
+        if match:
+            return _format_clock(_CLOCK_WORDS[match.group(1)], 0, marker)
+    part = None
+    part_at = -1
+    for word, label in (
+        ("forenoon", "Forenoon"),
+        ("morning", "Morning"),
+        ("noon", "Noon"),
+        ("afternoon", "Afternoon"),
+        ("evening", "Evening"),
+        ("night", "Night"),
+    ):
+        found = re.search(rf"\b{word}\b", low)
+        if found and found.start() >= part_at:
+            part = label
+            part_at = found.start()
+    return part
 
 
 # =====================================================
@@ -2871,7 +3011,7 @@ def unmatched_visit_response(user_text):
     kind = unmatched_reply_kind(user_text)
     if kind in ("positive", "ambiguous"):
         _remember_visit(user_text, "Clear yes")
-        return advisor_followup_twiml(visit_close_line())
+        return ask_for_the_visit_time()
     if kind == "neutral":
         return visit_needs_a_clear_yes_twiml()
     return None
@@ -3537,6 +3677,7 @@ def reset_memory():
     conversation_memory["customer_place"] = None
     conversation_memory["customer_name"] = None
     conversation_memory["awaiting_name"] = False
+    conversation_memory["name_reasked"] = False
     conversation_memory["opening_text"] = ""
     conversation_memory["customer_bedrooms"] = None
     conversation_memory["config_prompted"] = False
@@ -4134,6 +4275,7 @@ def _skips_catalog_question(user_text):
 
 
 NAME_QUESTION = "Thanks for taking the call. May I have your name, please?"
+NAME_AGAIN = "Sorry, I didn't catch your name. May I have your name, please?"
 
 _NAME_LEAD = re.compile(
     r"^(?:my name is|i am|i'm|im|this is|call me|it is|it's|its)\s+",
@@ -4147,6 +4289,13 @@ _NAME_FILLER = {
     "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "fine", "hello", "hi",
     "hey", "please", "thanks", "thank", "you", "name", "called",
 }
+
+
+def _bare_yes(text):
+    """Yes, with no name in the same reply."""
+    cleaned = re.sub(r"[^a-z\s]", " ", (text or "").lower())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned in {"yes", "yeah", "yep", "yup", "sure"}
 
 
 def _declines_the_name(text):
@@ -4227,19 +4376,44 @@ def _with_customer_name(line):
     return f"Okay {name}. {line}".strip()
 
 
+def _name_needs_another_ask(user_text, name):
+    """The first reply did not give a clear name. A decline, a yes, or a catalog detail moves on."""
+    if _declines_the_name(user_text) or _bare_yes(user_text) or _has_catalog_detail(user_text):
+        return False
+    return not name or name.lower() == "sobha"
+
+
 def _finish_name_turn(user_text):
     """Store a name once, then speak the catalog line that the greeting yes already earned."""
-    conversation_memory["awaiting_name"] = False
+    name = ""
     if not _declines_the_name(user_text):
         name = _customer_name_from(user_text)
-        if name:
-            conversation_memory["customer_name"] = name
+    if _name_needs_another_ask(user_text, name) and not conversation_memory.get("name_reasked"):
+        conversation_memory["name_reasked"] = True
+        return Response(
+            content=qualification_twiml(NAME_AGAIN),
+            media_type="application/xml",
+        )
+    conversation_memory["awaiting_name"] = False
+    if name:
+        conversation_memory["customer_name"] = name
     reply = _catalog_line_after_the_name(user_text)
     if reply == "ADVISOR":
         return advisor_followup_twiml()
     return Response(
         content=qualification_twiml(_with_customer_name(reply)),
         media_type="application/xml",
+    )
+
+
+def _quiet_south(text):
+    """A quiet South, heard as 'so', while the part of Bengaluru is being asked."""
+    low = (text or "").lower()
+    if re.search(r"\b(north|east|northern|eastern)\b", low):
+        return False
+    return (
+        re.search(r"\bso\b", low) is not None
+        and re.search(r"\b(considering|bengaluru|bangalore)\b", low) is not None
     )
 
 
@@ -4259,6 +4433,12 @@ def _absorb_catalog(user_text):
             conversation_memory["narrow_asked"] = True
             return
     part = catalog.part_of_city(user_text)
+    if (
+        not part
+        and ("part of bengaluru" in last or "which part" in last)
+        and _quiet_south(user_text)
+    ):
+        part = "South"
     if part:
         conversation_memory["customer_part"] = part
     place = catalog.place_named(user_text)
@@ -4847,27 +5027,55 @@ def _offered_bhk_options(user_text):
     return _more_about_locked("other details") or _home_line(focus[0], include_size=True)
 
 
-def _switch_to_named_place(user_text):
-    """A later place replaces the locked project when another stored project is there."""
-    place = catalog.place_named(user_text)
-    if not place:
+def _offered_now():
+    """The project on offer, or the project already being discussed."""
+    ids = conversation_memory.get("active_project_ids") or conversation_memory.get("pending_project_ids") or []
+    return [catalog.BY_ID[item] for item in ids if item in catalog.BY_ID]
+
+
+def _project_has_bedrooms(project, bedrooms):
+    wanted = float(bedrooms)
+    return any(abs(float(item) - wanted) < 0.01 for item in (project.get("bedrooms") or ()))
+
+
+def _changed_choice(user_text):
+    """A named place, part, or configuration replaces the current offer."""
+    offered = _offered_now()
+    if not offered:
         return None
-    focus = [
-        catalog.BY_ID[item]
-        for item in (conversation_memory.get("active_project_ids") or [])
-        if item in catalog.BY_ID
-    ]
-    if not focus or all(project.get("place") == place for project in focus):
-        return None
-    matches = catalog.matching_projects(
-        part=conversation_memory.get("customer_part"),
-        bedrooms=conversation_memory.get("customer_bedrooms"),
-        place=place,
-        plots_only=bool(conversation_memory.get("wants_plot")),
+    place = catalog.accepted_place(user_text)
+    part = catalog.accepted_part(user_text)
+    beds = catalog.accepted_bedrooms(user_text)
+    offer_places = {project.get("place") for project in offered if project.get("place")}
+    place_changes = bool(place) and place not in offer_places
+    part_changes = bool(part) and part != conversation_memory.get("customer_part")
+    bed_changes = (
+        beds is not None
+        and beds != conversation_memory.get("customer_bedrooms")
+        and not all(_project_has_bedrooms(project, beds) for project in offered)
     )
-    if not matches:
+    if not (place_changes or part_changes or bed_changes):
         return None
-    conversation_memory["customer_place"] = place
+    if part_changes:
+        conversation_memory["customer_part"] = part
+        conversation_memory["customer_place"] = None
+    if place_changes:
+        conversation_memory["customer_place"] = place
+    if bed_changes:
+        shown = str(int(beds)) if beds == int(beds) else str(beds)
+        conversation_memory["customer_bedrooms"] = beds
+        conversation_memory["customer_configuration"] = f"{shown} BHK"
+    matches = _current_matches()
+    if not matches and conversation_memory.get("customer_place"):
+        conversation_memory["customer_place"] = None
+        matches = _current_matches()
+    if not matches:
+        matches = catalog.matching_projects(
+            part=conversation_memory.get("customer_part"),
+            plots_only=bool(conversation_memory.get("wants_plot")),
+        )
+    if not matches:
+        return "ADVISOR"
     conversation_memory["active_project_ids"] = []
     conversation_memory["catalog_done"] = False
     conversation_memory["price_stated"] = False
@@ -4993,6 +5201,9 @@ def _answer_suggestion(user_text):
     named = catalog.project_named_in(user_text)
     if catalog.outside_project_named(user_text) and not named:
         return "ADVISOR"
+    changed = _changed_choice(user_text)
+    if changed:
+        return changed
     if is_clear_negative(user_text):
         return "ADVISOR"
     if finished_this_topic(user_text):
@@ -5077,7 +5288,7 @@ def catalog_reply(user_text):
     if conversation_memory.get("catalog_done"):
         if _unsure_before_the_brief(user_text):
             return _pair_overview(_focused_projects())
-        switched = _switch_to_named_place(user_text)
+        switched = _changed_choice(user_text)
         if switched:
             return switched
         offered = _offered_bhk_options(user_text)
@@ -5175,6 +5386,32 @@ def budget_suggestion(user_text):
     conversation_memory["config_prompted"] = True
     conversation_memory["purpose_skipped"] = True
     return _suggest_catalog()
+
+
+VISIT_WHEN_QUESTION = "What date and time would suit you for the visit?"
+
+
+def ask_for_the_visit_time():
+    """A clear yes hears one date-and-time question before the project close."""
+    conversation_memory["stage"] = "visit_when"
+    return Response(
+        content=qualification_twiml(VISIT_WHEN_QUESTION),
+        media_type="application/xml",
+    )
+
+
+def _store_visit_when(user_text):
+    """Keep the named day and time. A reply with neither stays on the card as the day."""
+    day = _visit_day_label(user_text)
+    clock = chosen_time(user_text)
+    if day:
+        conversation_memory["visit_day"] = day
+    if clock:
+        conversation_memory["selected_slot"] = clock
+    if not day and not clock:
+        kept = re.sub(r"\s+", " ", (user_text or "").strip())
+        if kept:
+            conversation_memory["visit_day"] = kept
 
 
 def visit_close_line():
@@ -5467,7 +5704,7 @@ async def handle_speech(request: Request, SpeechResult: str = Form(default="")):
             return floor
         if wants_site_visit(user_text):
             _remember_visit(user_text, "Clear yes")
-            return advisor_followup_twiml(visit_close_line())
+            return ask_for_the_visit_time()
         if asks_about_the_visit(user_text):
             return offer_the_visit_once()
         if is_bare_configuration_word(user_text):
@@ -5533,7 +5770,7 @@ async def handle_speech(request: Request, SpeechResult: str = Form(default="")):
                 return share_details_twiml()
             if is_positive(user_text) or wants_site_visit(user_text):
                 _remember_visit(user_text, "Clear yes")
-                return advisor_followup_twiml(visit_close_line())
+                return ask_for_the_visit_time()
             if is_clear_negative(user_text):
                 _remember_visit(user_text, "Clear no")
                 return advisor_followup_twiml()
@@ -5546,7 +5783,7 @@ async def handle_speech(request: Request, SpeechResult: str = Form(default="")):
 
         if wants_site_visit(user_text):
             _remember_visit(user_text, "Clear yes")
-            return advisor_followup_twiml(visit_close_line())
+            return ask_for_the_visit_time()
         if asks_about_the_visit(user_text):
             return offer_the_visit_once()
 
@@ -5636,7 +5873,7 @@ async def handle_speech(request: Request, SpeechResult: str = Form(default="")):
             is_positive(user_text) and last_question_is_visit()
         ):
             _remember_visit(user_text, "Clear yes")
-            return advisor_followup_twiml(visit_close_line())
+            return ask_for_the_visit_time()
 
         if is_new_faq_question(user_text):
             conversation_memory["stage"] = "answer_faq"
@@ -5647,6 +5884,13 @@ async def handle_speech(request: Request, SpeechResult: str = Form(default="")):
         if held:
             return held
         return answer_in_place(user_text)
+
+    if stage == "visit_when":
+        waiting = wait_response(user_text)
+        if waiting:
+            return waiting
+        _store_visit_when(user_text)
+        return advisor_followup_twiml(visit_close_line())
 
     if stage in ("visit_day", "visit_pick_slot"):
         waiting = wait_response(user_text)

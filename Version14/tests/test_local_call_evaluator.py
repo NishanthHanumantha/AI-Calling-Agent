@@ -404,22 +404,53 @@ def _wav(loud_seconds, quiet_seconds=0.0, rate=16000, amplitude=0.3):
     return buffer.getvalue()
 
 
+def test_a_saved_clause_drops_the_quiet_tail():
+    import wave
+    import io
+
+    from local_call.server import trimmed_clause
+
+    def seconds(audio):
+        with wave.open(io.BytesIO(audio), "rb") as handle:
+            return handle.getnframes() / handle.getframerate()
+
+    saved = trimmed_clause(_wav(0.4, 0.4))
+    assert abs(seconds(saved) - 0.48) < 0.03
+    assert trimmed_clause(_wav(0.4, 0.05)) == _wav(0.4, 0.05)
+
+
 def test_short_noise_is_not_sent_to_stt(monkeypatch):
     import asyncio
 
     from local_call.server import clip_has_speech, listen
 
     short = _wav(0.15, 0.6)
-    quiet = _wav(1.0, amplitude=0.04)
+    quiet = _wav(1.0, amplitude=0.012)
+    soft = _wav(0.6, amplitude=0.05)
     longer = _wav(0.6, 0.4)
     assert clip_has_speech(short) is False
     assert clip_has_speech(quiet) is False
+    assert clip_has_speech(soft) is True
     assert clip_has_speech(longer) is True
 
-    def fail_post(*args, **kwargs):
-        raise AssertionError("Sarvam was called")
+    posted = []
 
-    monkeypatch.setattr("local_call.server.requests.post", fail_post)
+    def record_post(*args, **kwargs):
+        posted.append(kwargs.get("data") or {})
+
+        class _Response:
+            status_code = 200
+
+            def json(self):
+                return {"transcript": "2 BHK in Whitefield."}
+
+        return _Response()
+
+    import app_v3
+    app_v3.reset_memory()
+    app_v3.conversation_memory["stage"] = "qualify"
+    monkeypatch.setattr("local_call.server.requests.post", record_post)
+    monkeypatch.setattr("local_call.server.app_v3.SARVAM_API_KEY", "test")
 
     class _Upload:
         def __init__(self, audio):
@@ -430,6 +461,11 @@ def test_short_noise_is_not_sent_to_stt(monkeypatch):
 
     assert asyncio.run(listen(_Upload(short))) == {"text": ""}
     assert asyncio.run(listen(_Upload(quiet))) == {"text": ""}
+    assert posted == []
+    heard = asyncio.run(listen(_Upload(soft)))
+    assert heard.get("text") == "2 BHK in Whitefield."
+    assert posted and posted[0].get("model") == "saaras:v4"
+    assert posted[0].get("mode") == "translate"
 
 
 def test_a_lone_keyterm_is_not_a_turn(monkeypatch):
@@ -1166,6 +1202,16 @@ def test_the_greeting_does_not_turn_noise_into_a_bhk_answer():
     app_v3.reset_memory()
     app_v3.conversation_memory["last_agent_question"] = "Is now a good time for a quick call?"
     assert stt_keyterms() == "[]"
+    app_v3.conversation_memory["last_agent_question"] = "May I have your name, please?"
+    assert stt_keyterms() == "[]"
+    app_v3.conversation_memory["last_agent_question"] = (
+        "What date and time would suit you for the visit?"
+    )
+    when = stt_keyterms()
+    assert "Saturday" in when
+    assert "tomorrow" in when
+    assert "SOBHA" not in when
+    app_v3.conversation_memory["last_agent_question"] = "Is now a good time for a quick call?"
     noise = "BHK is leading in at close with the building places over 5 to 10 years."
     assert unanswered_greeting(noise) is True
     assert unanswered_greeting("Yes.") is False
@@ -1541,6 +1587,39 @@ def test_bulbul_speaks_a_wav_the_page_can_decode(monkeypatch):
     assert posted[0]["model"] == "bulbul:v4-flash"
     assert posted[0]["pace"] == 1.0
     assert "temperature" not in posted[0]
+
+
+def test_a_kept_greeting_is_not_voiced_again(monkeypatch):
+    import asyncio
+
+    import app_v3
+    from local_call.server import GREETING, Turn, _greeting_ready, speak_reply, speech_clauses
+
+    clauses = speech_clauses(GREETING)
+    assert clauses == [
+        "Hi, this is Sobha Limited calling.",
+        "I'm getting in touch about our residential projects in Bengaluru.",
+        "Is now a good time for a quick call?",
+    ]
+    posted = []
+    monkeypatch.setattr(
+        "local_call.server.requests.post",
+        lambda *args, **kwargs: posted.append(args) or None,
+    )
+    monkeypatch.setattr("local_call.server.app_v3.SARVAM_API_KEY", "test")
+    app_v3.reset_memory()
+    saved = dict(_greeting_ready)
+    _greeting_ready.clear()
+    _greeting_ready[clauses[0]] = b"RIFF-greeting"
+    try:
+        response = asyncio.run(speak_reply(Turn(text=clauses[0])))
+        assert response.status_code == 200
+        assert response.body == b"RIFF-greeting"
+        assert response.media_type == "audio/wav"
+        assert posted == []
+    finally:
+        _greeting_ready.clear()
+        _greeting_ready.update(saved)
 
 
 def test_the_whole_wav_is_sent_not_only_the_header(monkeypatch):

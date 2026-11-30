@@ -3,6 +3,7 @@
 import asyncio
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -221,6 +222,7 @@ def _isolate(monkeypatch):
     CALLS.clear()
     app_v3.reset_memory()
     monkeypatch.setattr(app_v3.requests, "post", _fake_post)
+    monkeypatch.setattr(app_v3, "_call_date", lambda: date(2026, 11, 30))
     yield
 
 
@@ -416,10 +418,10 @@ def test_failed_distance_lookup_does_not_dump_amenities(monkeypatch):
         (
             "I want to schedule a site visit.",
             "answer_faq",
-            ["sales advisor", "have a good day"],
-            "closed",
+            ["date and time", "suit you"],
+            "visit_when",
             True,
-            0,
+            1,
             {},
         ),
         (
@@ -470,10 +472,10 @@ def test_failed_distance_lookup_does_not_dump_amenities(monkeypatch):
         (
             "I want to schedule a site visit.",
             "qualify",
-            ["sales advisor", "have a good day"],
-            "closed",
+            ["date and time", "suit you"],
+            "visit_when",
             True,
-            0,
+            1,
             {},
         ),
         (
@@ -1136,9 +1138,9 @@ def test_not_interested_closes_and_bare_okay_does_not_book():
     assert CALLS == []
 
     spoken, _, stage = _turn("Yes.")
-    assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
-    assert "have a good day" in spoken.lower()
+    assert stage == "visit_when"
+    assert "date and time" in spoken.lower()
+    assert "have a good day" not in spoken.lower()
     assert "which day" not in spoken.lower()
     assert "ten a m" not in spoken.lower()
     assert "booked for" not in spoken.lower()
@@ -1844,9 +1846,9 @@ def test_a_question_about_the_visit_offers_the_visit():
 
     spoken, _, stage = _turn("Yes.")
     assert CALLS == []
-    assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
-    assert "have a good day" in spoken.lower()
+    assert stage == "visit_when"
+    assert "date and time" in spoken.lower()
+    assert "have a good day" not in spoken.lower()
     assert "which day" not in spoken.lower()
     assert "ten a m" not in spoken.lower()
 
@@ -1855,8 +1857,8 @@ def test_a_question_about_the_visit_offers_the_visit():
     app_v3.conversation_memory.update({"stage": "answer_faq"})
     spoken, _, stage = _turn("I want to book a visit.")
     assert CALLS == []
-    assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert stage == "visit_when"
+    assert "date and time" in spoken.lower()
     assert "which day" not in spoken.lower()
     assert "ten a m" not in spoken.lower()
 
@@ -2120,10 +2122,10 @@ _VISIT = {
         ("answer_faq", "No.", _PURPOSE, "answer_faq", "what would you like to know next", ""),
         ("answer_faq", "I see.", _PURPOSE, "answer_faq", "location", "purpose-kept"),
         ("answer_faq", "Maybe.", _PURPOSE, "answer_faq", "location", "purpose-open"),
-        ("propose_slot", "Yes.", _VISIT, "closed", "sales advisor", ""),
+        ("propose_slot", "Yes.", _VISIT, "visit_when", "date and time", ""),
         ("propose_slot", "No.", _VISIT, "closed", "sales advisor", ""),
         ("propose_slot", "Hmm.", _VISIT, "propose_slot", "leave it for now", ""),
-        ("propose_slot", "Maybe.", _VISIT, "closed", "sales advisor", ""),
+        ("propose_slot", "Maybe.", _VISIT, "visit_when", "date and time", ""),
     ],
 )
 def test_reply_kind_covers_each_stage(stage, speech, prepare, expect_stage, needle, marker):
@@ -2192,6 +2194,62 @@ def test_a_yeah_before_the_introduction_keeps_only_the_name():
     assert "okay prashant" in spoken.lower()
 
 
+def test_ankitha_is_stored_as_the_name():
+    app_v3.conversation_memory.update({"stage": "greeting"})
+    _turn("Yes.")
+    spoken, _, stage = _turn("My name is Ankitha.")
+    assert CALLS == []
+    assert stage == "qualify"
+    assert app_v3.conversation_memory["customer_name"] == "Ankitha"
+    assert "okay ankitha" in spoken.lower()
+    assert "part of bengaluru" in spoken.lower()
+
+
+def test_a_brand_name_is_asked_again_before_it_is_stored():
+    app_v3.conversation_memory.update({"stage": "greeting"})
+    _turn("Yes.")
+    spoken, _, stage = _turn("My name is Sobha.")
+    assert CALLS == []
+    assert stage == "qualify"
+    assert app_v3.conversation_memory["customer_name"] is None
+    assert app_v3.conversation_memory["awaiting_name"] is True
+    low = spoken.lower()
+    assert "didn't catch your name" in low
+    assert "may i have your name" in low
+    assert "okay sobha" not in low
+    spoken, _, stage = _turn("My name is Ankitha.")
+    assert app_v3.conversation_memory["customer_name"] == "Ankitha"
+    assert "okay ankitha" in spoken.lower()
+
+
+def test_a_second_sobha_is_the_customers_name():
+    app_v3.conversation_memory.update({"stage": "greeting"})
+    _turn("Yes.")
+    _turn("My name is Sobha.")
+    spoken, _, stage = _turn("My name is Sobha.")
+    assert CALLS == []
+    assert stage == "qualify"
+    assert app_v3.conversation_memory["customer_name"] == "Sobha"
+    assert "okay sobha" in spoken.lower()
+
+
+def test_an_unclear_name_is_asked_once():
+    app_v3.conversation_memory.update({"stage": "greeting"})
+    _turn("Yes.")
+    spoken, _, stage = _turn("I wanted to tell you something about the weather today.")
+    assert CALLS == []
+    assert stage == "qualify"
+    assert app_v3.conversation_memory["customer_name"] is None
+    assert app_v3.conversation_memory["awaiting_name"] is True
+    assert "didn't catch your name" in spoken.lower()
+    spoken, _, stage = _turn("The weather is still quite unclear to me today.")
+    assert app_v3.conversation_memory["customer_name"] is None
+    assert app_v3.conversation_memory["awaiting_name"] is False
+    low = spoken.lower()
+    assert "okay" not in low
+    assert "part of bengaluru" in low
+
+
 def test_a_bare_yes_continues_without_a_name():
     app_v3.conversation_memory.update({"stage": "greeting"})
     _turn("Yes.")
@@ -2228,6 +2286,32 @@ def test_a_place_spoken_instead_of_a_name_is_kept():
     assert "part of bengaluru" not in low
     assert app_v3.conversation_memory["customer_name"] is None
     assert app_v3.conversation_memory["customer_place"] == "Whitefield"
+
+
+def test_a_quiet_so_on_the_area_question_is_south():
+    app_v3.conversation_memory.update({
+        "stage": "qualify",
+        "catalog_flow": True,
+        "part_asked": True,
+        "last_agent_question": app_v3.catalog.AREA_QUESTION,
+    })
+    spoken, _, stage = _turn("I'm considering so in Bengaluru.")
+    assert CALLS == []
+    assert stage == "qualify"
+    assert app_v3.conversation_memory["customer_part"] == "South"
+    assert "configuration" in spoken.lower()
+
+
+def test_so_during_another_question_is_not_south():
+    app_v3.conversation_memory.update({
+        "stage": "qualify",
+        "catalog_flow": True,
+        "part_asked": True,
+        "config_prompted": True,
+        "last_agent_question": app_v3.catalog.CONFIGURATION_QUESTION,
+    })
+    _turn("I'm considering so in Bengaluru.")
+    assert app_v3.conversation_memory["customer_part"] is None
 
 
 def test_east_three_bedroom_asks_which_location_first():
@@ -2322,7 +2406,15 @@ def test_yes_i_would_like_to_see_closes_the_visit():
     })
     spoken, _, stage = _turn("Yes, I would like to see.")
     assert CALLS == []
+    assert stage == "visit_when"
+    assert "date and time" in spoken.lower()
+    assert "have a good day" not in spoken.lower()
+    assert app_v3.conversation_memory["visit_outcome"] == "Clear yes"
+    spoken, _, stage = _turn("This Saturday at 4 PM.")
+    assert CALLS == []
     assert stage == "closed"
+    assert app_v3.conversation_memory["visit_day"] == "5 December"
+    assert app_v3.conversation_memory["selected_slot"] == "4:00 PM"
     assert "sales advisor" in spoken.lower()
     assert "visit to sobha valley view" in spoken.lower()
     assert "cannot arrange" not in spoken.lower()
@@ -2357,11 +2449,110 @@ def test_a_yes_to_a_visit_names_the_locked_project():
     })
     spoken, _, stage = _turn("Yes.")
     assert CALLS == []
+    assert stage == "visit_when"
+    assert "date and time" in spoken.lower()
+    assert "have a good day" not in spoken.lower()
+    spoken, _, stage = _turn("This Saturday at 4 PM.")
     assert stage == "closed"
+    assert app_v3.conversation_memory["visit_day"] == "5 December"
+    assert app_v3.conversation_memory["selected_slot"] == "4:00 PM"
     assert "visit to sobha townpark" in spoken.lower()
     assert "have a good day" in spoken.lower()
     assert "which day" not in spoken.lower()
     assert "ten a m" not in spoken.lower()
+
+
+def test_a_named_saturday_is_the_date_of_that_call():
+    app_v3.conversation_memory.update({
+        "stage": "visit_when",
+        "visit_offered": True,
+        "visit_outcome": "Clear yes",
+        "active_project_ids": ["sobha-one-world"],
+        "last_agent_question": "What date and time would suit you for the visit?",
+    })
+    spoken, _, stage = _turn("I will visit on Saturday.")
+    assert CALLS == []
+    assert stage == "closed"
+    assert app_v3.conversation_memory["visit_day"] == "5 December"
+    assert app_v3.conversation_memory["selected_slot"] is None
+    assert "visit to sobha one world" in spoken.lower()
+
+    app_v3.reset_memory()
+    CALLS.clear()
+    app_v3.conversation_memory.update({
+        "stage": "visit_when",
+        "visit_offered": True,
+        "visit_outcome": "Clear yes",
+        "active_project_ids": ["sobha-one-world"],
+        "last_agent_question": "What date and time would suit you for the visit?",
+    })
+    spoken, _, stage = _turn("Saturday evening.")
+    assert stage == "closed"
+    assert app_v3.conversation_memory["visit_day"] == "5 December"
+    assert app_v3.conversation_memory["selected_slot"] == "Evening"
+    assert "visit to sobha one world" in spoken.lower()
+
+    app_v3.reset_memory()
+    CALLS.clear()
+    app_v3.conversation_memory.update({
+        "stage": "visit_when",
+        "visit_offered": True,
+        "visit_outcome": "Clear yes",
+        "active_project_ids": ["sobha-one-world"],
+        "last_agent_question": "What date and time would suit you for the visit?",
+    })
+    _turn("4 in the evening.")
+    assert app_v3.conversation_memory["selected_slot"] == "4:00 PM"
+    assert app_v3.conversation_memory["visit_day"] is None
+
+    app_v3.reset_memory()
+    CALLS.clear()
+    app_v3.conversation_memory.update({
+        "stage": "visit_when",
+        "visit_offered": True,
+        "visit_outcome": "Clear yes",
+        "active_project_ids": ["sobha-townpark"],
+        "last_agent_question": "What date and time would suit you for the visit?",
+    })
+    spoken, _, stage = _turn("Maybe on Friday at in the afternoon.")
+    assert stage == "closed"
+    assert app_v3.conversation_memory["visit_day"] == "4 December"
+    assert app_v3.conversation_memory["selected_slot"] == "Afternoon"
+    assert "visit to sobha townpark" in spoken.lower()
+    assert app_v3.chosen_time("at night") == "Night"
+    assert app_v3.chosen_time("in the forenoon") == "Forenoon"
+    assert app_v3.chosen_time("4 in the afternoon") == "4:00 PM"
+
+
+def test_a_calendar_day_and_an_unclear_time_are_kept():
+    app_v3.conversation_memory.update({
+        "stage": "visit_when",
+        "visit_offered": True,
+        "visit_outcome": "Clear yes",
+        "active_project_ids": ["sobha-one-world"],
+        "last_agent_question": "What date and time would suit you for the visit?",
+    })
+    spoken, _, stage = _turn("15 December at 11:30.")
+    assert CALLS == []
+    assert stage == "closed"
+    assert app_v3.conversation_memory["visit_day"] == "15 December"
+    assert app_v3.conversation_memory["selected_slot"] == "11:30 AM"
+    assert "visit to sobha one world" in spoken.lower()
+
+    app_v3.reset_memory()
+    CALLS.clear()
+    app_v3.conversation_memory.update({
+        "stage": "visit_when",
+        "visit_offered": True,
+        "visit_outcome": "Clear yes",
+        "active_project_ids": ["sobha-one-world"],
+        "last_agent_question": "What date and time would suit you for the visit?",
+    })
+    spoken, _, stage = _turn("Whenever you can manage it.")
+    assert stage == "closed"
+    assert app_v3.conversation_memory["visit_day"] == "Whenever you can manage it."
+    assert app_v3.conversation_memory["selected_slot"] is None
+    assert "visit to sobha one world" in spoken.lower()
 
 
 def test_west_bengaluru_is_answered_and_not_stored_as_whitefield():
@@ -2800,6 +2991,121 @@ def test_a_later_place_switches_to_the_matching_project():
     assert "what would you like to know about it" not in low
     assert "1506" not in spoken
     assert "luxe" not in low or "eco-luxe" in low
+
+
+ANTHONY_PLACE = (
+    "No, actually I am interested to know about the projects near Banner, "
+    "not Banargatta but Banashankari."
+)
+
+
+def _magnus_offer():
+    app_v3.conversation_memory.update({
+        "stage": "qualify",
+        "catalog_flow": True,
+        "part_asked": True,
+        "config_prompted": True,
+        "purpose_prompted": True,
+        "customer_part": "South",
+        "customer_bedrooms": 3,
+        "customer_configuration": "3 BHK",
+        "customer_purpose": "live",
+        "customer_place": "Bannerghatta",
+        "narrow_asked": True,
+        "awaiting_suggestion": True,
+        "pending_project_ids": ["sobha-magnus"],
+        "last_agent_question": (
+            "We have SOBHA Magnus, near Bannerghatta, with 3 BHK residences, "
+            "whose price starts from INR 3.4 Crore. "
+            "Would you be interested to know about the project?"
+        ),
+    })
+
+
+def _magnus_open():
+    _magnus_offer()
+    app_v3.conversation_memory.update({
+        "stage": "answer_faq",
+        "catalog_done": True,
+        "awaiting_suggestion": False,
+        "active_project_ids": ["sobha-magnus"],
+        "pending_project_ids": [],
+        "price_stated": True,
+    })
+
+
+def test_a_different_place_replaces_the_waiting_offer():
+    _magnus_offer()
+    spoken, _, stage = _turn(ANTHONY_PLACE)
+    assert CALLS == []
+    assert stage == "qualify"
+    low = spoken.lower()
+    assert "valley view" in low
+    assert "banashankari" in low
+    assert "magnus" not in low
+    assert "main road" not in low
+    assert app_v3.conversation_memory["customer_place"] == "Banashankari"
+    assert app_v3.conversation_memory["customer_bedrooms"] == 3
+
+
+def test_a_different_place_replaces_the_open_project():
+    _magnus_open()
+    spoken, _, stage = _turn(ANTHONY_PLACE)
+    assert CALLS == []
+    assert stage == "qualify"
+    low = spoken.lower()
+    assert "valley view" in low
+    assert "banashankari" in low
+    assert "magnus" not in low
+    assert "main road" not in low
+
+
+def test_a_place_after_but_is_the_one_being_chosen():
+    _magnus_offer()
+    spoken, _, stage = _turn("Not Bannerghatta but Banashankari.")
+    assert CALLS == []
+    assert stage == "qualify"
+    low = spoken.lower()
+    assert "valley view" in low
+    assert "banashankari" in low
+    assert "magnus" not in low
+
+
+def test_a_later_part_replaces_the_open_project():
+    _magnus_open()
+    spoken, _, stage = _turn("I want to look at North Bengaluru instead.")
+    assert CALLS == []
+    assert stage == "qualify"
+    low = spoken.lower()
+    assert "birdsong" in low
+    assert "magnus" not in low
+    assert "bannerghatta" not in low
+    assert app_v3.conversation_memory["customer_part"] == "North"
+    assert app_v3.conversation_memory["customer_bedrooms"] == 3
+    assert app_v3.conversation_memory["customer_place"] is None
+
+
+def test_a_later_configuration_replaces_the_open_project():
+    _magnus_open()
+    spoken, _, stage = _turn("I want a 2 BHK instead.")
+    assert CALLS == []
+    assert stage == "qualify"
+    low = spoken.lower()
+    assert "magnus" not in low
+    assert "main road" not in low
+    assert "townpark" in low or "valley view" in low
+    assert app_v3.conversation_memory["customer_bedrooms"] == 2
+    assert app_v3.conversation_memory["customer_part"] == "South"
+
+
+def test_where_is_it_stays_on_the_open_project():
+    _magnus_open()
+    spoken, _, stage = _turn("Where is it?")
+    assert CALLS == []
+    assert stage == "answer_faq"
+    low = spoken.lower()
+    assert "bannerghatta" in low
+    assert "magnus" in low
 
 
 def test_a_yes_to_the_townpark_options_speaks_the_stored_ranges():

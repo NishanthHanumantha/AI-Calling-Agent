@@ -252,6 +252,96 @@ def place_named(text):
     return found[0] if found else None
 
 
+def _choice_hits(text, names):
+    """Each named choice and where it sits. A choice after not is left out. After but, only that side counts."""
+    low = (text or "").lower()
+    hits = []
+    for needle, label in names:
+        start = 0
+        while needle:
+            at = low.find(needle, start)
+            if at < 0:
+                break
+            end = at + len(needle)
+            before = at == 0 or not low[at - 1].isalpha()
+            after = end == len(low) or not low[end].isalnum()
+            if before and after:
+                hits.append((at, label))
+            start = end
+    if not hits:
+        return []
+    but = low.rfind(" but ")
+    if but >= 0:
+        later = [hit for hit in hits if hit[0] > but]
+        if later:
+            hits = later
+    kept = []
+    for at, label in hits:
+        window = low[max(0, at - 16):at]
+        if re.search(r"\bnot\s+$", window):
+            continue
+        kept.append((at, label))
+    kept.sort()
+    return kept
+
+
+def accepted_place(text):
+    """The place being chosen. A place after not is rejected, and a place after but wins."""
+    seen = []
+    for project in PROJECTS:
+        place = project.get("place") or ""
+        key = place.lower()
+        if place and key not in [item[0] for item in seen]:
+            seen.append((key, place))
+    hits = _choice_hits(text, seen)
+    return hits[-1][1] if hits else None
+
+
+_PART_NAMES = (
+    ("northern", "North"),
+    ("north", "North"),
+    ("eastern", "East"),
+    ("east", "East"),
+    ("southern", "South"),
+    ("south", "South"),
+)
+
+
+def accepted_part(text):
+    """The part of Bengaluru being chosen, with not and but read the same way as a place."""
+    hits = _choice_hits(text, _PART_NAMES)
+    return hits[-1][1] if hits else None
+
+
+_BED_NAMES = (
+    ("three and a half", 3.5),
+    ("3 and a half", 3.5),
+    ("3.5", 3.5),
+    ("one bedroom", 1.0),
+    ("one bhk", 1.0),
+    ("1 bedroom", 1.0),
+    ("1 bhk", 1.0),
+    ("two bedroom", 2.0),
+    ("two bhk", 2.0),
+    ("2 bedroom", 2.0),
+    ("2 bhk", 2.0),
+    ("three bedroom", 3.0),
+    ("three bhk", 3.0),
+    ("3 bedroom", 3.0),
+    ("3 bhk", 3.0),
+    ("four bedroom", 4.0),
+    ("four bhk", 4.0),
+    ("4 bedroom", 4.0),
+    ("4 bhk", 4.0),
+)
+
+
+def accepted_bedrooms(text):
+    """The configuration being chosen, with not and but read the same way as a place."""
+    hits = _choice_hits(text, _BED_NAMES)
+    return hits[-1][1] if hits else None
+
+
 def places_mentioned(text):
     """Every stored place named in the text, in catalog order."""
     low = (text or "").lower()

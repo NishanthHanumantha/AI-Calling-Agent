@@ -19,6 +19,7 @@ import threading
 import time
 import wave
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import edge_tts
@@ -153,6 +154,7 @@ class _Request:
 
 class Turn(BaseModel):
     text: str = ""
+    opening: bool = True
 
 
 def spoken_reply(xml):
@@ -229,9 +231,9 @@ def calls_page():
 
 @local_app.get("/local/calls")
 def saved_calls():
-    from local_call.dashboard import list_calls
+    from local_call.dashboard import dashboard_payload
 
-    return {"calls": list_calls(RUNS)}
+    return dashboard_payload(RUNS)
 
 
 @local_app.get("/local/calls/{call_id}/recording")
@@ -483,6 +485,13 @@ def for_speech(text):
     """Say the company name and square feet. The written reply stays as written."""
     spoken = re.sub(r"\bSOBHA\b", "Sobha", text or "")
     return re.sub(r"\bsq\.?\s*ft\.?", "square feet", spoken, flags=re.IGNORECASE)
+
+
+GREETING = (
+    "Hi, this is Sobha Limited calling. I'm getting in touch about our residential projects in Bengaluru. "
+    "Is now a good time for a quick call?"
+)
+_greeting_ready = {}
 
 
 def speech_clauses(text):
@@ -744,7 +753,7 @@ def _bulbul_body(text, language_code):
     }
 
 
-def open_bulbul_stream(text, language_code="en-IN"):
+def open_bulbul_stream(text, language_code="en-IN", bill=True):
     """Start a Bulbul stream. None when the first audio does not arrive within 4 seconds."""
     if not app_v3.SARVAM_API_KEY or not (text or "").strip():
         return None
@@ -759,7 +768,8 @@ def open_bulbul_stream(text, language_code="en-IN"):
             stream=True,
             timeout=4,
         )
-        call_log.note_bulbul(len((text or "")[:2500]))
+        if bill:
+            call_log.note_bulbul(len((text or "")[:2500]))
     except requests.RequestException as exc:
         print("LOCAL TTS STATUS:", type(exc).__name__)
         return None
@@ -819,6 +829,28 @@ def _remaining_chunks(response, first, pending):
 def joined_audio(response, first, pending) -> bytes:
     """The full WAV from the same stream the page plays clause by clause."""
     return b"".join(_remaining_chunks(response, first, pending))
+
+
+def prepare_greeting():
+    """Voice the English greeting once. Later calls play these files."""
+    if not app_v3.SARVAM_API_KEY:
+        return
+    for clause in speech_clauses(GREETING):
+        if _greeting_ready.get(clause):
+            continue
+        try:
+            stream = open_bulbul_stream(clause, "en-IN", bill=False)
+            first, pending = first_audio_chunk(stream)
+            if not first:
+                if stream is not None and hasattr(stream, "close"):
+                    stream.close()
+                continue
+            audio = joined_audio(stream, first, pending)
+        except Exception:
+            continue
+        if audio:
+            _greeting_ready[clause] = audio
+    print("GREETING READY:", len(_greeting_ready), flush=True)
 
 
 async def clause_bytes(text: str):
@@ -995,6 +1027,16 @@ async def speak_reply(turn: Turn):
         else:
             language = "en-IN"
     app_v3.conversation_memory["speech_language"] = language
+    kept = _greeting_ready.get(english) if language not in app_v3.SPOKEN_LANGUAGES else None
+    if kept:
+        call_log.note_clip(trimmed_clause(kept))
+        return Response(
+            content=kept,
+            media_type="audio/wav",
+            headers=_voice_headers(
+                started, "bulbul-ishita", {"X-Audio-Format": "wav"}, opening=turn.opening
+            ),
+        )
     stream = open_bulbul_stream(spoken, language)
     first, pending = first_audio_chunk(stream)
     if not first:
@@ -1006,12 +1048,42 @@ async def speak_reply(turn: Turn):
         if not audio:
             return Response(status_code=502)
         call_log.note_clip(audio)
-        return Response(content=audio, media_type=media, headers=_voice_headers(started, voice))
+        return Response(content=audio, media_type=media, headers=_voice_headers(started, voice, opening=turn.opening))
     return StreamingResponse(
         _remembering_chunks(stream, first, pending),
         media_type="audio/wav",
-        headers=_voice_headers(started, "bulbul-ishita", {"X-Audio-Format": "wav"}),
+        headers=_voice_headers(started, "bulbul-ishita", {"X-Audio-Format": "wav"}, opening=turn.opening),
     )
+
+
+def trimmed_clause(audio: bytes) -> bytes:
+    """Drop the quiet tail. The same 80 ms keep the call page uses."""
+    from local_call.phone import samples_to_wav, wav_to_samples
+
+    try:
+        samples, rate = wav_to_samples(audio)
+    except (ValueError, wave.Error):
+        return audio
+    count = len(samples)
+    if count == 0 or rate <= 0:
+        return audio
+    window = max(1, int(rate * 0.02))
+    keep = int(rate * 0.08)
+    last_loud = 0
+    start = 0
+    while start + window <= count:
+        chunk = samples[start:start + window]
+        energy = sum(sample * sample for sample in chunk) / window
+        if (energy ** 0.5) / 32768.0 >= 0.01:
+            last_loud = start + window
+        start += window
+    if not last_loud:
+        return audio
+    seconds = min(count, last_loud + keep) / rate
+    duration = count / rate
+    if seconds < 0.12 or duration - seconds <= 0.02:
+        return audio
+    return samples_to_wav(samples[: min(count, last_loud + keep)], rate)
 
 
 def _remembering_chunks(response, first, pending):
@@ -1024,16 +1096,16 @@ def _remembering_chunks(response, first, pending):
             yield chunk
     finally:
         if collected:
-            call_log.note_clip(bytes(collected))
+            call_log.note_clip(trimmed_clause(bytes(collected)))
 
 
-def _voice_headers(started: float, voice: str, extra: dict | None = None) -> dict:
+def _voice_headers(started: float, voice: str, extra: dict | None = None, opening: bool = True) -> dict:
     """Name the voice, and the first-clause wait once."""
     headers = {"X-Voice": voice}
     if extra:
         headers.update(extra)
     elapsed = int((time.perf_counter() - started) * 1000)
-    if call_log.note_tts(elapsed):
+    if opening and call_log.note_tts(elapsed):
         headers["X-Tts-Ms"] = str(elapsed)
     latest = call_log.turns[-1] if call_log.turns else None
     if latest is not None:
@@ -1066,13 +1138,13 @@ def clip_has_speech(audio: bytes, min_seconds: float = 0.25) -> bool:
         levels.append((energy ** 0.5) / 32768.0)
     if not levels:
         return False
-    quiet = [level for level in levels if level < 0.03]
+    quiet = [level for level in levels if level < 0.02]
     if len(quiet) >= 3:
         ordered = sorted(quiet)
         floor = ordered[len(ordered) // 2]
-        threshold = max(0.03, floor * 3)
+        threshold = max(0.012, floor * 2)
     else:
-        threshold = 0.03
+        threshold = 0.012
     loud = sum(1 for level in levels if level > threshold)
     return (loud * frame_n / rate) >= min_seconds
 
@@ -1108,6 +1180,13 @@ def stt_keyterms():
     memory = app_v3.conversation_memory
     last = memory.get("last_agent_question") or ""
     low = last.lower()
+    if "your name" in low:
+        return "[]"
+    if "date and time" in low and "visit" in low:
+        return json.dumps([
+            "today", "tomorrow", "Monday", "Tuesday", "Wednesday", "Thursday",
+            "Friday", "Saturday", "Sunday", "morning", "evening",
+        ])
     if memory.get("stage") == "greeting" and ("good time" in low or "quick call" in low):
         return "[]"
     kind = _yes_no_kind(last)
@@ -1345,6 +1424,15 @@ async def exotel_media(socket: WebSocket):
     from local_call.phone import phone_socket
 
     await phone_socket(socket)
+
+
+@asynccontextmanager
+async def _keep_the_greeting_ready(_app):
+    prepare_greeting()
+    yield
+
+
+local_app.router.lifespan_context = _keep_the_greeting_ready
 
 
 if __name__ == "__main__":

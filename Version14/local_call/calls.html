@@ -18,7 +18,7 @@
     .app {
       height: 100vh;
       display: grid;
-      grid-template-rows: auto 1fr;
+      grid-template-rows: auto auto 1fr;
     }
     header {
       display: flex;
@@ -47,25 +47,43 @@
       border-right: 1px solid #d9d1c3;
       padding: 0.9rem;
     }
-    .summary {
-      display: flex;
-      gap: 0.6rem;
-      margin-bottom: 0.35rem;
+    .band {
+      padding: 0.85rem 1.25rem 0.75rem;
+      background: #f7f4ee;
+      border-bottom: 1px solid #d9d1c3;
     }
-    .stat {
-      flex: 1;
+    .tiles {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 0.55rem;
+    }
+    .tile {
       background: #fff;
-      border-radius: 12px;
-      padding: 0.65rem 0.75rem;
+      border: 1px solid #e4dccb;
+      border-radius: 14px;
+      padding: 0.7rem 0.75rem 0.6rem;
+      text-align: left;
+      cursor: pointer;
+      font: inherit;
+      color: inherit;
     }
-    .stat span {
+    .tile:hover { border-color: #1f4e79; }
+    .tile.active {
+      border-color: #1f4e79;
+      box-shadow: inset 0 -3px 0 #1f4e79;
+    }
+    .tile strong {
       display: block;
-      color: #6b645b;
-      font-size: 0.72rem;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 1.55rem;
+      font-weight: 600;
+      color: #1f4e79;
+      line-height: 1.1;
     }
-    .stat strong { font-size: 1.15rem; }
+    .tile span { display: block; margin-top: 0.28rem; font-size: 0.8rem; }
+    .tile small { display: block; margin-top: 0.15rem; color: #6b645b; font-size: 0.72rem; }
+    .band-line { margin: 0.6rem 0 0; color: #1c1915; font-size: 0.88rem; }
+    .band-note { margin: 0.2rem 0 0; color: #6b645b; font-size: 0.78rem; }
     #search {
       width: 100%;
       border: 0;
@@ -163,7 +181,7 @@
     .price-row strong { display: block; font-weight: 650; }
     .price-row small { display: block; color: #6b645b; margin-top: 0.1rem; }
     .price-row b { font-weight: 650; white-space: nowrap; }
-    .price-note, .sarvam-note { margin: 0.15rem 0 0.75rem; color: #6b645b; font-size: 0.8rem; }
+    .price-note, .sarvam-note { margin: 0.35rem 0 0; color: #6b645b; font-size: 0.8rem; }
     .waits { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.85rem 0 0; }
     .facts {
       display: flex;
@@ -230,8 +248,7 @@
     }
     body.focused { height: auto; }
     body.focused .app { height: auto; min-height: 100vh; }
-    body.focused .summary,
-    body.focused .sarvam-note,
+    body.focused .band,
     body.focused #search,
     body.focused #no-match,
     body.focused #empty { display: none; }
@@ -241,8 +258,12 @@
     body.focused .detail-pane { overflow: visible; height: auto; }
     body.focused .list-pane { border-right: 0; border-bottom: 1px solid #d9d1c3; }
     body.focused .card:not(.selected) { display: none; }
+    @media (max-width: 1100px) {
+      .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
     @media (max-width: 800px) {
       body, .app { height: auto; }
+      .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .workspace { grid-template-columns: 1fr; }
       .list-pane { border-right: 0; border-bottom: 1px solid #d9d1c3; }
       .bubble { max-width: 92%; }
@@ -255,14 +276,15 @@
       <h1>Call dashboard</h1>
       <a href="/">Back to the local call</a>
     </header>
+    <section class="band" id="band">
+      <div class="tiles" id="tiles"></div>
+      <p class="band-line" id="band-line"></p>
+      <p class="band-note" id="band-note" hidden></p>
+      <p class="sarvam-note">This price is for Sarvam only. Telephony cost will be added when the telephony company is connected.</p>
+    </section>
     <div class="workspace">
       <section class="list-pane">
         <button id="all-calls" type="button">All calls</button>
-        <div class="summary">
-          <div class="stat"><span>Calls</span><strong id="call-count">0</strong></div>
-          <div class="stat"><span>Sarvam cost</span><strong id="call-cost">₹0.00</strong></div>
-        </div>
-        <p class="sarvam-note">This price is for Sarvam only. Telephony cost will be added when the telephony company is connected.</p>
         <input id="search" type="search" placeholder="Search name, project, or place" aria-label="Search calls">
         <p id="empty" hidden>No saved calls yet.</p>
         <p id="no-match" hidden>No call matches that search.</p>
@@ -279,11 +301,22 @@
     const searchEl = document.getElementById("search");
     const emptyEl = document.getElementById("empty");
     const noMatchEl = document.getElementById("no-match");
-    const countEl = document.getElementById("call-count");
-    const costEl = document.getElementById("call-cost");
+    const tilesEl = document.getElementById("tiles");
+    const bandLine = document.getElementById("band-line");
+    const bandNote = document.getElementById("band-note");
     const allCallsEl = document.getElementById("all-calls");
+    const TILES = [
+      ["calls", "Dialled Calls", ""],
+      ["connected", "Connected Calls", "of Dialled calls"],
+      ["spoke", "Customers spoke", "of Connected Calls"],
+      ["agreed", "Visit agreed", "of conversations"],
+      ["declined", "Visit declined", "of conversations"],
+      ["needs_time", "Needs time", "of conversations"]
+    ];
     let calls = [];
+    let metrics = {};
     let selectedId = "";
+    let metricFilter = "";
 
     function money(value) {
       if (value === null || value === undefined || value === "") return "Not priced";
@@ -299,9 +332,18 @@
       return haystack.includes(query);
     }
 
+    function passesMetric(call) {
+      if (metricFilter === "connected") return !!call.connected;
+      if (metricFilter === "spoke") return !!call.spoke;
+      if (metricFilter === "agreed") return call.visit === "Clear yes";
+      if (metricFilter === "declined") return call.visit === "Clear no";
+      if (metricFilter === "needs_time") return call.visit === "Will check and confirm later";
+      return true;
+    }
+
     function renderCards() {
       const query = searchEl.value.trim().toLowerCase();
-      const visible = calls.filter((call) => matches(call, query));
+      const visible = calls.filter((call) => passesMetric(call) && matches(call, query));
       cardsEl.replaceChildren();
       noMatchEl.hidden = !calls.length || visible.length > 0;
       visible.forEach((call) => {
@@ -326,7 +368,9 @@
         const meta = document.createElement("div");
         meta.className = "card-meta";
         const when = document.createElement("div");
-        when.textContent = [call.date, call.time].filter(Boolean).join(" ");
+        const clock = [call.date, call.time].filter(Boolean).join(" ");
+        const length = clockLabel(call.duration_seconds);
+        when.textContent = [clock, length].filter(Boolean).join(" · ");
         const project = document.createElement("div");
         project.textContent = call.project && call.project !== "Not discussed" ? call.project : "";
         meta.append(when, project);
@@ -348,6 +392,17 @@
       name.textContent = label;
       box.append(name, document.createTextNode(value || "—"));
       return box;
+    }
+
+    function clockLabel(value) {
+      const seconds = Number(value);
+      if (!value && value !== 0) return "";
+      if (Number.isNaN(seconds) || seconds < 0) return "";
+      const whole = Math.round(seconds);
+      const minutes = Math.floor(whole / 60);
+      const rest = whole % 60;
+      if (!minutes) return rest + "s";
+      return minutes + "m " + rest + "s";
     }
 
     function waitLabel(value) {
@@ -457,7 +512,9 @@
         ["Project discussed", call.project],
         ["Purpose", call.purpose],
         ["Configuration", call.configuration],
-        ["Visit", call.visit]
+        ["Visit", call.visit],
+        ["Visit Date", call.visit_day],
+        ["Visit Slot", call.visit_time]
       ].forEach(([label, value]) => facts.append(fact(label, value)));
       const recording = document.createElement("div");
       recording.className = "recording";
@@ -504,9 +561,44 @@
       detailEl.append(...pieces);
     }
 
+    function showMetrics() {
+      const rates = metrics.rates || {};
+      tilesEl.replaceChildren();
+      TILES.forEach(([key, label, share]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "tile" + (metricFilter === key ? " active" : "");
+        const count = document.createElement("strong");
+        count.textContent = String(metrics[key] || 0);
+        const name = document.createElement("span");
+        name.textContent = label;
+        button.append(count, name);
+        if (share) {
+          const rate = document.createElement("small");
+          rate.textContent = (rates[key] || 0) + "% " + share;
+          button.append(rate);
+        }
+        button.addEventListener("click", () => {
+          metricFilter = metricFilter === key ? "" : key;
+          showMetrics();
+          renderCards();
+        });
+        tilesEl.append(button);
+      });
+      const agent = clockLabel(metrics.agent_seconds) || "0s";
+      const spoken = clockLabel(metrics.spoken_seconds) || "0s";
+      const average = metrics.average_seconds == null ? "—" : clockLabel(metrics.average_seconds);
+      bandLine.textContent = "Agent spoke " + agent + " · Customers spoke " + spoken + " · Average call " + average + " · Sarvam " + money(metrics.cost);
+      const hidden = (metrics.calls || 0) > (metrics.listed || 0);
+      bandNote.hidden = !hidden;
+      bandNote.textContent = hidden ? "Calls that stop after the name stay off the list." : "";
+    }
+
     function showList() {
+      metricFilter = "";
       selectedId = "";
       document.body.classList.remove("focused");
+      showMetrics();
       detailEl.replaceChildren();
       const prompt = document.createElement("div");
       prompt.className = "detail-empty";
@@ -528,10 +620,9 @@
 
     fetch("/local/calls").then((response) => response.json()).then((data) => {
       calls = data.calls || [];
-      const priced = calls.map((call) => Number(call.cost)).filter((value) => !Number.isNaN(value));
-      countEl.textContent = String(calls.length);
-      costEl.textContent = money(priced.reduce((sum, value) => sum + value, 0));
+      metrics = data.metrics || {};
       emptyEl.hidden = calls.length > 0;
+      showMetrics();
       renderCards();
     });
 

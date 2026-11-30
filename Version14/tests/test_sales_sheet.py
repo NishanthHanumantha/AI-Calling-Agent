@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from datetime import date
 
 import app_v3
 from local_call.sales_sheet import HEADERS, append_sales_row, fill_blank_preferences, sales_row
@@ -134,7 +135,8 @@ def test_a_browser_call_leaves_the_phone_blank_and_a_second_call_appends(tmp_pat
     assert rows[1]["Language"] == "Kannada"
 
 
-def test_a_visit_yes_keeps_the_day_and_the_same_close():
+def test_a_visit_yes_keeps_the_day_and_the_same_close(monkeypatch):
+    monkeypatch.setattr(app_v3, "_call_date", lambda: date(2026, 11, 30))
     app_v3.reset_memory()
     app_v3.conversation_memory.update({
         "stage": "propose_slot",
@@ -142,11 +144,13 @@ def test_a_visit_yes_keeps_the_day_and_the_same_close():
         "active_project_ids": ["sobha-townpark"],
         "last_agent_question": "Would you like to schedule a site visit to SOBHA Townpark?",
     })
-    spoken = _turn("Yes, tomorrow at 4 PM.")
+    spoken = _turn("Yes.")
+    assert "date and time" in spoken.lower()
+    assert app_v3.conversation_memory["visit_outcome"] == "Clear yes"
+    spoken = _turn("Tomorrow at 4 PM.")
     assert "visit to" in spoken.lower()
     assert "sobha townpark" in spoken.lower()
-    assert app_v3.conversation_memory["visit_outcome"] == "Clear yes"
-    assert app_v3.conversation_memory["visit_day"] == "tomorrow"
+    assert app_v3.conversation_memory["visit_day"] == "1 December"
     assert app_v3.conversation_memory["selected_slot"] == "4:00 PM"
 
 

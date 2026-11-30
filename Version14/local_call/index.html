@@ -519,6 +519,26 @@
       return copy;
     }
 
+    function spokenSeconds(buffer) {
+      const rate = buffer.sampleRate;
+      const channel = buffer.getChannelData(0);
+      const window = Math.max(1, Math.floor(rate * 0.02));
+      const keep = Math.floor(rate * 0.08);
+      let lastLoud = 0;
+      for (let start = 0; start + window <= channel.length; start += window) {
+        let sum = 0;
+        for (let index = 0; index < window; index += 1) {
+          const sample = channel[start + index];
+          sum += sample * sample;
+        }
+        if (Math.sqrt(sum / window) >= 0.01) lastLoud = start + window;
+      }
+      if (!lastLoud) return buffer.duration;
+      const seconds = Math.min(channel.length, lastLoud + keep) / rate;
+      if (seconds < 0.12) return buffer.duration;
+      return Math.min(buffer.duration, seconds);
+    }
+
     function playClip(line, clip) {
       return new Promise((resolve) => {
         let settled = false;
@@ -599,6 +619,7 @@
             audio._source = source;
             source.buffer = buffer;
             source.connect(ctx.destination);
+            const playFor = spokenSeconds(buffer);
             source.onended = () => {
               audio.ended = true;
               audio.paused = true;
@@ -613,7 +634,8 @@
             };
             audio.paused = false;
             try {
-              source.start();
+              if (buffer.duration - playFor > 0.02) source.start(0, 0, playFor);
+              else source.start();
             } catch (error) {
               giveUp();
               return;
@@ -622,7 +644,7 @@
             callHeard = true;
             if (callHeard) armBargeIn(session);
             else armGreetingListen();
-            const clipMs = (buffer.duration + 2) * 1000;
+            const clipMs = (playFor + 2) * 1000;
             armDeadline(Math.min(20000, Math.max(4000, clipMs)));
           };
           const resumed = ctx.resume();
@@ -645,7 +667,7 @@
       playback = null;
       if (job) {
         job.stopped = true;
-        if (job.abort) job.abort.abort();
+        haltSpeech(job);
         dropWaitingClip(job);
       }
       dropPlayback(true);
@@ -667,13 +689,20 @@
       }
     }
 
-    function synthesize(job, text) {
+    function haltSpeech(job) {
+      (job.aborts || []).forEach((controller) => controller.abort());
+      if (job.abort) job.abort.abort();
+    }
+
+    function synthesize(job, text, opening) {
       const controller = new AbortController();
+      job.aborts = job.aborts || [];
+      job.aborts.push(controller);
       job.abort = controller;
       return fetch("/local/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, opening: !!opening }),
         signal: controller.signal
       }).then(async (response) => {
         if (!response.ok) throw new Error("The voice did not speak.");
@@ -716,12 +745,26 @@
         if (job.stopped || playback !== job) return "interrupted";
         if (!clip) {
           dropWaitingClip(job);
-          clip = await synthesize(job, job.clauses[job.index]);
+          const requested = synthesize(job, job.clauses[job.index], job.index === 0);
+          if (job.index + 1 < job.clauses.length && !job.upcoming) {
+            const nextIndex = job.index + 1;
+            job.upcoming = synthesize(job, job.clauses[nextIndex], false).then((ready) => {
+              if (!ready || job.stopped || playback !== job) {
+                if (ready) URL.revokeObjectURL(ready.url);
+                return null;
+              }
+              ready.index = nextIndex;
+              if (job.current && job.current.index === nextIndex) return job.current;
+              job.ready = ready;
+              return ready;
+            });
+          }
+          clip = await requested;
         }
         if (job.stopped || playback !== job) return "interrupted";
         if (!clip) {
           job.stopped = true;
-          if (job.abort) job.abort.abort();
+          haltSpeech(job);
           return "failed";
         }
         const pending = playClip(job.line, clip);
@@ -733,6 +776,7 @@
               return null;
             }
             ready.index = nextIndex;
+            if (job.current && job.current.index === nextIndex) return job.current;
             job.ready = ready;
             return ready;
           });
@@ -741,18 +785,21 @@
         if (outcome === "interrupted") {
           job.stopped = true;
           job.current = null;
-          if (job.abort) job.abort.abort();
+          haltSpeech(job);
           dropWaitingClip(job);
           if (playback === job) playback = null;
           return "interrupted";
         }
         if (outcome === "failed") {
           job.stopped = true;
-          if (job.abort) job.abort.abort();
+          haltSpeech(job);
           return "failed";
         }
         job.index += 1;
-        if (job.upcoming) {
+        if (job.ready && job.ready.index === job.index) {
+          job.current = job.ready;
+          job.ready = null;
+        } else if (job.upcoming) {
           const ready = await job.upcoming;
           job.upcoming = null;
           if (job.stopped || playback !== job) {
@@ -850,7 +897,8 @@
     }
 
     function speechThreshold(current) {
-      return Math.max(0.015, (current.noiseFloor || 0.01) * 3);
+      const floor = current.noiseFloor || 0.008;
+      return Math.max(0.008, Math.min(0.02, floor * 2));
     }
 
     function floorFromRoom(levels) {
