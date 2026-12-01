@@ -293,7 +293,7 @@ def accepted_place(text):
         key = place.lower()
         if place and key not in [item[0] for item in seen]:
             seen.append((key, place))
-    hits = _choice_hits(text, seen)
+    hits = _choice_hits(_with_place_spellings(text), seen)
     return hits[-1][1] if hits else None
 
 
@@ -342,9 +342,49 @@ def accepted_bedrooms(text):
     return hits[-1][1] if hits else None
 
 
+def _one_letter_away(word, place):
+    """True when one extra, missing, or changed letter separates the two words."""
+    if word == place or abs(len(word) - len(place)) > 1 or min(len(word), len(place)) < 8:
+        return False
+    if len(word) == len(place):
+        return sum(left != right for left, right in zip(word, place)) == 1
+    longer, shorter = (word, place) if len(word) > len(place) else (place, word)
+    skipped = 0
+    index = 0
+    for letter in longer:
+        if index < len(shorter) and letter == shorter[index]:
+            index += 1
+        else:
+            skipped += 1
+            if skipped > 1:
+                return False
+    return skipped == 1 and index == len(shorter)
+
+
+def _with_place_spellings(text):
+    """A word one letter from one catalog place is written as that place."""
+    low = (text or "").lower()
+    places = []
+    seen = set()
+    for project in PROJECTS:
+        place = (project.get("place") or "").lower()
+        if place and place not in seen:
+            seen.add(place)
+            places.append(place)
+
+    def swap(match):
+        word = match.group(0)
+        near = [place for place in places if _one_letter_away(word, place)]
+        if len(near) == 1:
+            return near[0]
+        return word
+
+    return re.sub(r"[a-z]+", swap, low)
+
+
 def places_mentioned(text):
     """Every stored place named in the text, in catalog order."""
-    low = (text or "").lower()
+    low = _with_place_spellings(text)
     found = []
     seen = set()
     for project in PROJECTS:

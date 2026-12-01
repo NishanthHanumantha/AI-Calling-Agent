@@ -2305,14 +2305,28 @@ def _politely_finished(text):
     )
 
 
+def thanks_without_a_question(text):
+    """Thanks with no new question. It is not a yes to the visit."""
+    low = (text or "").lower()
+    if re.search(r"\bthanks?\b|\bthank you\b", low) is None:
+        return False
+    if "?" in (text or ""):
+        return False
+    if is_new_faq_question(text) or wants_site_visit(text):
+        return False
+    return True
+
+
 def reply_for_open_project(user_text):
     """A yes invites their question. A bare no offers the visit. Thanks closes."""
     if not last_question_is_open_project():
         return None
     if _politely_finished(user_text):
-        return "ADVISOR"
+        return OFFER_THE_VISIT
     if is_direct_project_question(user_text) or is_new_faq_question(user_text):
         return None
+    if thanks_without_a_question(user_text):
+        return OFFER_THE_VISIT
     low = (user_text or "").lower()
     if (
         is_clear_negative(user_text)
@@ -4289,6 +4303,10 @@ _NAME_FILLER = {
     "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "fine", "hello", "hi",
     "hey", "please", "thanks", "thank", "you", "name", "called",
 }
+_ORDINARY_NAME_WORDS = {
+    "our", "the", "a", "an", "my", "your", "their", "this", "that",
+    "it", "and", "of", "for", "to", "from", "with",
+}
 
 
 def _bare_yes(text):
@@ -4380,7 +4398,9 @@ def _name_needs_another_ask(user_text, name):
     """The first reply did not give a clear name. A decline, a yes, or a catalog detail moves on."""
     if _declines_the_name(user_text) or _bare_yes(user_text) or _has_catalog_detail(user_text):
         return False
-    return not name or name.lower() == "sobha"
+    words = (name or "").lower().split()
+    ordinary = any(word in _ORDINARY_NAME_WORDS for word in words)
+    return not name or name.lower() == "sobha" or ordinary
 
 
 def _finish_name_turn(user_text):
@@ -4852,9 +4872,22 @@ def _full_english_sentence(text):
     return len(re.findall(r"[A-Za-z]+", text or "")) >= 4
 
 
+def _only_a_catalog_place(text):
+    """A place name by itself. It does not choose the language."""
+    raw = re.sub(r"[^a-z0-9\s]", " ", (text or "").lower())
+    raw = re.sub(r"\s+", " ", raw).strip()
+    places = catalog.places_mentioned(text)
+    if not raw or len(places) != 1:
+        return False
+    remaining = re.sub(rf"\b{re.escape(places[0].lower())}\b", " ", raw)
+    return re.sub(r"\s+", " ", remaining).strip() == ""
+
+
 def note_detected_language(code, text=""):
     """Leave English on a detection. A full English sentence can return from one."""
     if conversation_memory.get("language_explicit"):
+        return
+    if text and (_only_a_catalog_place(text) or not _full_english_sentence(text)):
         return
     if customer_language() == "en-IN" and code in SPOKEN_LANGUAGES:
         conversation_memory["customer_language"] = code
@@ -5764,6 +5797,8 @@ async def handle_speech(request: Request, SpeechResult: str = Form(default="")):
                 return opened
             if asks_about_the_visit(user_text):
                 return offer_the_visit_once()
+            if thanks_without_a_question(user_text):
+                return advisor_followup_twiml()
             if is_bare_okay(user_text):
                 return visit_needs_a_clear_yes_twiml()
             if yes_to_materials(user_text):
@@ -5795,6 +5830,8 @@ async def handle_speech(request: Request, SpeechResult: str = Form(default="")):
         step = route_known(known_transition(user_text))
         if step:
             return step
+        if thanks_without_a_question(user_text):
+            return close_or_offer_the_visit()
         note_customer_requirements(user_text)
         declined = response_for(reply_for_declined_topic(user_text))
         if declined:
@@ -5865,6 +5902,8 @@ async def handle_speech(request: Request, SpeechResult: str = Form(default="")):
             return opened
         if asks_about_the_visit(user_text):
             return offer_the_visit_once()
+        if thanks_without_a_question(user_text):
+            return advisor_followup_twiml()
         if is_bare_okay(user_text):
             return visit_needs_a_clear_yes_twiml()
         if yes_to_materials(user_text):

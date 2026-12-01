@@ -680,12 +680,15 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text })
         });
-        if (!response.ok) return [text];
+        if (!response.ok) return { clauses: [text], positions: [] };
         const data = await response.json();
         const clauses = (data.clauses || []).map((clause) => (clause || "").trim()).filter(Boolean);
-        return clauses.length ? clauses : [text];
+        const positions = Array.isArray(data.positions) ? data.positions : [];
+        return clauses.length
+          ? { clauses, positions }
+          : { clauses: [text], positions: [] };
       } catch (error) {
-        return [text];
+        return { clauses: [text], positions: [] };
       }
     }
 
@@ -694,15 +697,17 @@
       if (job.abort) job.abort.abort();
     }
 
-    function synthesize(job, text, opening) {
+    function synthesize(job, text, opening, position) {
       const controller = new AbortController();
       job.aborts = job.aborts || [];
       job.aborts.push(controller);
       job.abort = controller;
+      const body = { text, opening: !!opening };
+      if (Number.isInteger(position)) body.position = position;
       return fetch("/local/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, opening: !!opening }),
+        body: JSON.stringify(body),
         signal: controller.signal
       }).then(async (response) => {
         if (!response.ok) throw new Error("The voice did not speak.");
@@ -745,10 +750,10 @@
         if (job.stopped || playback !== job) return "interrupted";
         if (!clip) {
           dropWaitingClip(job);
-          const requested = synthesize(job, job.clauses[job.index], job.index === 0);
+          const requested = synthesize(job, job.clauses[job.index], job.index === 0, job.positions[job.index]);
           if (job.index + 1 < job.clauses.length && !job.upcoming) {
             const nextIndex = job.index + 1;
-            job.upcoming = synthesize(job, job.clauses[nextIndex], false).then((ready) => {
+            job.upcoming = synthesize(job, job.clauses[nextIndex], false, job.positions[nextIndex]).then((ready) => {
               if (!ready || job.stopped || playback !== job) {
                 if (ready) URL.revokeObjectURL(ready.url);
                 return null;
@@ -770,7 +775,7 @@
         const pending = playClip(job.line, clip);
         if (job.index + 1 < job.clauses.length && !job.upcoming) {
           const nextIndex = job.index + 1;
-          job.upcoming = synthesize(job, job.clauses[nextIndex]).then((ready) => {
+          job.upcoming = synthesize(job, job.clauses[nextIndex], false, job.positions[nextIndex]).then((ready) => {
             if (!ready || job.stopped || playback !== job) {
               if (ready) URL.revokeObjectURL(ready.url);
               return null;
@@ -816,13 +821,14 @@
 
     async function beginPlayback(text) {
       replyHanded = false;
-      const clauses = await fetchClauses(text);
+      const spoken = await fetchClauses(text);
       if (!active) return "interrupted";
       const job = {
         stopped: false,
         abort: null,
         line: text,
-        clauses,
+        clauses: spoken.clauses,
+        positions: spoken.positions || [],
         index: 0,
         current: null,
         upcoming: null,

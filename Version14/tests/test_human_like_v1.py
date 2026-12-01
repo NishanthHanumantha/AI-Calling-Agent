@@ -1776,9 +1776,24 @@ def test_a_polite_no_after_anything_else_closes():
     })
     spoken, _, stage = _turn("No, not that much, thank you.")
     assert CALLS == []
-    assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
-    assert "site visit" not in spoken.lower()
+    assert stage == "propose_slot"
+    assert "site visit" in spoken.lower()
+    assert "sales advisor" not in spoken.lower()
+
+    app_v3.reset_memory()
+    CALLS.clear()
+    app_v3.conversation_memory.update({
+        "stage": "answer_faq",
+        "open_project_asked": True,
+        "catalog_flow": True,
+        "catalog_done": True,
+        "active_project_ids": ["sobha-one-world"],
+        "last_agent_question": "Would you like to know anything else about the project?",
+    })
+    spoken, _, stage = _turn("Ah no. Thank you.")
+    assert CALLS == []
+    assert stage == "propose_slot"
+    assert "site visit" in spoken.lower()
 
     app_v3.reset_memory()
     CALLS.clear()
@@ -1793,6 +1808,33 @@ def test_a_polite_no_after_anything_else_closes():
     assert "anything else about the project" in low
     assert "what else can i help you with" not in low
     assert "sales advisor" not in low
+
+
+def test_okay_thank_you_offers_the_visit():
+    app_v3.conversation_memory.update({
+        "stage": "answer_faq",
+        "catalog_done": True,
+        "active_project_ids": ["sobha-townpark"],
+        "last_agent_question": "The price for SOBHA Townpark will be discussed by our sales advisor.",
+    })
+    spoken, _, stage = _turn("Okay, thank you.")
+    assert CALLS == []
+    assert stage == "propose_slot"
+    assert "site visit" in spoken.lower()
+
+    app_v3.reset_memory()
+    CALLS.clear()
+    app_v3.conversation_memory.update({
+        "stage": "propose_slot",
+        "visit_offered": True,
+        "active_project_ids": ["sobha-townpark"],
+        "last_agent_question": "Would you like to schedule a site visit to SOBHA Townpark?",
+    })
+    spoken, _, stage = _turn("Okay, thank you.")
+    assert CALLS == []
+    assert stage == "closed"
+    assert app_v3.conversation_memory.get("visit_outcome") != "Clear yes"
+    assert "date and time" not in spoken.lower()
 
 
 def test_unsure_after_the_open_question_offers_the_visit():
@@ -2220,6 +2262,145 @@ def test_a_brand_name_is_asked_again_before_it_is_stored():
     spoken, _, stage = _turn("My name is Ankitha.")
     assert app_v3.conversation_memory["customer_name"] == "Ankitha"
     assert "okay ankitha" in spoken.lower()
+
+
+def test_our_teeth_is_asked_again_before_it_is_stored():
+    app_v3.conversation_memory.update({"stage": "greeting"})
+    _turn("Yes.")
+    spoken, _, stage = _turn("Yeah, our teeth.")
+    assert CALLS == []
+    assert stage == "qualify"
+    assert app_v3.conversation_memory["customer_name"] is None
+    assert "didn't catch your name" in spoken.lower()
+    assert "okay our teeth" not in spoken.lower()
+    spoken, _, stage = _turn("Siddharth.")
+    assert app_v3.conversation_memory["customer_name"] == "Siddharth"
+    assert "okay siddharth" in spoken.lower()
+
+
+def _ready_for_a_name():
+    app_v3.conversation_memory.update({"stage": "greeting"})
+    _turn("Yes.")
+
+
+def _ready_for_an_east_place():
+    app_v3.conversation_memory.update({
+        "stage": "qualify",
+        "catalog_flow": True,
+        "part_asked": True,
+        "customer_part": "East",
+        "config_prompted": True,
+        "customer_bedrooms": 3,
+        "customer_configuration": "3 BHK",
+        "purpose_prompted": True,
+        "customer_purpose": "live",
+        "last_agent_question": (
+            "Are you looking closer to Whitefield, Panathur, Sarjapur, "
+            "Koramangala, or Bhoganahalli?"
+        ),
+    })
+
+
+def _ready_for_the_open_question():
+    app_v3.conversation_memory.update({
+        "stage": "answer_faq",
+        "catalog_flow": True,
+        "catalog_done": True,
+        "active_project_ids": ["sobha-neopolis"],
+        "last_agent_question": "Would you like to know anything else about the project?",
+    })
+
+
+@pytest.mark.parametrize(
+    ("speech", "kind"),
+    [
+        ("Yeah, our teeth.", "ask-name"),
+        ("The Siddharth.", "ask-name"),
+        ("A teeth.", "ask-name"),
+        ("My name is Siddharth.", "store-name"),
+        ("3 BHK.", "stay-english"),
+        ("Khoramangala.", "stay-english"),
+        ("plots.", "stay-english"),
+        ("own use.", "stay-english"),
+        ("I would like a larger home", "may-switch"),
+        ("Khoramangala.", "place"),
+        ("Whitefeld.", "place"),
+        ("Panathar.", "place"),
+        ("Kannamangala.", "place"),
+        ("Bhoganahalli.", "place"),
+        ("Ah no. Thank you.", "offer-visit"),
+        ("No, not that much, thank you.", "offer-visit"),
+        ("Okay, thank you.", "offer-visit"),
+        ("What is the price?", "answer-price"),
+    ],
+)
+def test_a_reply_of_the_same_kind_follows_one_rule(speech, kind):
+    if kind == "ask-name":
+        _ready_for_a_name()
+        spoken, _, stage = _turn(speech)
+        assert CALLS == []
+        assert stage == "qualify"
+        assert app_v3.conversation_memory["customer_name"] is None
+        assert "didn't catch your name" in spoken.lower()
+        assert speech.rstrip(".").lower() not in spoken.lower()
+        return
+    if kind == "store-name":
+        _ready_for_a_name()
+        spoken, _, stage = _turn(speech)
+        assert CALLS == []
+        assert stage == "qualify"
+        assert app_v3.conversation_memory["customer_name"] == "Siddharth"
+        assert "okay siddharth" in spoken.lower()
+        return
+    if kind == "stay-english":
+        app_v3.note_detected_language("te-IN", speech)
+        app_v3.note_detected_language("kn-IN", speech)
+        assert app_v3.customer_language() == "en-IN"
+        return
+    if kind == "may-switch":
+        app_v3.note_detected_language("te-IN", speech)
+        assert app_v3.customer_language() == "te-IN"
+        return
+    if kind == "place":
+        _ready_for_an_east_place()
+        app_v3.note_detected_language("kn-IN", speech)
+        spoken, _, stage = _turn(speech)
+        assert CALLS == []
+        assert app_v3.customer_language() == "en-IN"
+        low = spoken.lower()
+        place = app_v3.conversation_memory["customer_place"]
+        if speech == "Kannamangala.":
+            assert place == "Kannamangala"
+            assert "koramangala" not in low
+            assert "infinia" not in low
+            return
+        assert stage == "qualify"
+        assert "closer to" not in low
+        if speech == "Khoramangala.":
+            assert place == "Koramangala"
+            assert "infinia" in low
+        elif speech == "Whitefeld.":
+            assert place == "Whitefield"
+            assert "one world" in low
+        elif speech == "Panathar.":
+            assert place == "Panathur"
+            assert "neopolis" in low
+            assert "ayana" in low
+        else:
+            assert place == "Bhoganahalli"
+            assert "insignia" in low
+        return
+    _ready_for_the_open_question()
+    spoken, _, stage = _turn(speech)
+    assert CALLS == []
+    low = spoken.lower()
+    if kind == "offer-visit":
+        assert stage == "propose_slot"
+        assert "site visit" in low
+        return
+    assert "neopolis" in low
+    assert "2.3 crore" in low
+    assert "site visit" not in low
 
 
 def test_a_second_sobha_is_the_customers_name():
@@ -3671,6 +3852,34 @@ def test_an_east_place_question_does_not_lock_townpark():
     assert "townpark" not in low
     assert "panathur" in low
     assert "whitefield" in low
+
+
+def test_khoramangala_is_koramangala_and_stays_in_english():
+    app_v3.conversation_memory.update({
+        "stage": "qualify",
+        "catalog_flow": True,
+        "part_asked": True,
+        "customer_part": "East",
+        "config_prompted": True,
+        "customer_bedrooms": 3,
+        "customer_configuration": "3 BHK",
+        "purpose_prompted": True,
+        "customer_purpose": "live",
+        "last_agent_question": (
+            "Are you looking closer to Whitefield, Panathur, Sarjapur, "
+            "Koramangala, or Bhoganahalli?"
+        ),
+    })
+    app_v3.note_detected_language("kn-IN", "Khoramangala.")
+    spoken, _, stage = _turn("Khoramangala.")
+    assert CALLS == []
+    assert stage == "qualify"
+    assert app_v3.customer_language() == "en-IN"
+    assert app_v3.conversation_memory["customer_place"] == "Koramangala"
+    low = spoken.lower()
+    assert "infinia" in low
+    assert "koramangala" in low
+    assert "closer to" not in low
 
 
 def _magnus_id():

@@ -68,6 +68,31 @@ def test_saving_a_call_writes_its_recording(tmp_path: Path):
     assert '"recording":' in (tmp_path / f"{log.call_id}.json").read_text(encoding="utf-8")
 
 
+def _marked(value: int) -> bytes:
+    count = 1600
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as clip:
+        clip.setnchannels(1)
+        clip.setsampwidth(2)
+        clip.setframerate(16000)
+        clip.writeframes(struct.pack("<" + "h" * count, *([value] * count)))
+    return buffer.getvalue()
+
+
+def test_a_later_sentence_that_finishes_first_is_saved_second(tmp_path: Path):
+    log = CallLog()
+    log.note_clip(_marked(1000))
+    positions = log.reserve_clips(2)
+    log.note_clip(_marked(3000), positions[1])
+    log.note_clip(_marked(2000), positions[0])
+    log.write_recording(tmp_path)
+    with wave.open(str(tmp_path / f"{log.call_id}.wav"), "rb") as clip:
+        samples = struct.unpack("<" + "h" * clip.getnframes(), clip.readframes(clip.getnframes()))
+    assert samples[0] == 1000
+    assert samples[1600] == 2000
+    assert samples[3200] == 3000
+
+
 def test_the_page_stays_open_until_a_passphrase_is_set(monkeypatch):
     monkeypatch.delenv("STAKEHOLDER_PASSPHRASE", raising=False)
     assert stakeholder_allowed(_request()) is True

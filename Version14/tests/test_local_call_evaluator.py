@@ -340,8 +340,8 @@ def test_judge_prompt_allows_an_open_answer():
     assert "one site-visit offer" in SYSTEM_PROMPT
     assert "yes to highlights or documents is not a yes to a visit" in SYSTEM_PROMPT
     assert "I don't need any details" in SYSTEM_PROMPT
-    assert "A yes to a visit, a request to book one, a named day, or a clock time" in SYSTEM_PROMPT
-    assert "Asking which day or listing those times is the wrong next step" in SYSTEM_PROMPT
+    assert 'A yes to a visit asks once, "What date and time would suit you for the visit?"' in SYSTEM_PROMPT
+    assert "Listing 10:00 AM, 11:30 AM, 4:00 PM, and 6:00 PM is the wrong next step" in SYSTEM_PROMPT
     assert "catalog_cards lists each project named in the call" in SYSTEM_PROMPT
     assert "I will decide later" in SYSTEM_PROMPT
 
@@ -419,6 +419,80 @@ def test_a_saved_clause_drops_the_quiet_tail():
     assert trimmed_clause(_wav(0.4, 0.05)) == _wav(0.4, 0.05)
 
 
+def _hole_between_tones(lead, hole, follow, rate=16000, amplitude=0.3):
+    import io
+    import math
+    import struct
+    import wave
+
+    samples = []
+    for index in range(int(rate * lead)):
+        samples.append(int(amplitude * 32767 * math.sin(2 * math.pi * 440 * index / rate)))
+    samples.extend([0] * int(rate * hole))
+    for index in range(int(rate * follow)):
+        samples.append(int(amplitude * 32767 * math.sin(2 * math.pi * 440 * index / rate)))
+    raw = struct.pack("<" + "h" * len(samples), *samples)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(raw)
+    return buffer.getvalue()
+
+
+def _internal_quiet(audio):
+    import io
+    import math
+    import struct
+    import wave
+
+    with wave.open(io.BytesIO(audio), "rb") as handle:
+        rate = handle.getframerate()
+        frames = handle.readframes(handle.getnframes())
+    samples = struct.unpack("<" + "h" * (len(frames) // 2), frames)
+    window = max(1, int(rate * 0.02))
+    flags = []
+    start = 0
+    while start + window <= len(samples):
+        chunk = samples[start:start + window]
+        energy = sum(sample * sample for sample in chunk) / window
+        flags.append(math.sqrt(energy) / 32768.0 >= 0.01)
+        start += window
+    longest = 0
+    run = 0
+    seen_loud = False
+    for flag in flags:
+        if flag:
+            if seen_loud:
+                longest = max(longest, run)
+            seen_loud = True
+            run = 0
+        elif seen_loud:
+            run += 1
+    return longest * 0.02
+
+
+def test_a_hole_between_words_is_shortened_and_the_tail_stays():
+    import io
+    import wave
+
+    from local_call.server import tighten_internal_gaps, trimmed_clause
+
+    def seconds(audio):
+        with wave.open(io.BytesIO(audio), "rb") as handle:
+            return handle.getnframes() / handle.getframerate()
+
+    wide = _hole_between_tones(0.3, 0.45, 0.3)
+    tightened = tighten_internal_gaps(wide)
+    assert abs(_internal_quiet(tightened) - 0.08) < 0.03
+    narrow = _hole_between_tones(0.3, 0.10, 0.3)
+    assert abs(seconds(tighten_internal_gaps(narrow)) - seconds(narrow)) < 0.03
+    tailed = _wav(0.4, 0.4)
+    assert abs(seconds(tighten_internal_gaps(tailed)) - seconds(tailed)) < 0.03
+    assert abs(seconds(trimmed_clause(tighten_internal_gaps(tailed))) - 0.48) < 0.03
+
+
 def test_short_noise_is_not_sent_to_stt(monkeypatch):
     import asyncio
 
@@ -466,6 +540,11 @@ def test_short_noise_is_not_sent_to_stt(monkeypatch):
     assert heard.get("text") == "2 BHK in Whitefield."
     assert posted and posted[0].get("model") == "saaras:v4"
     assert posted[0].get("mode") == "translate"
+    posted.clear()
+    app_v3.conversation_memory["last_agent_question"] = "May I have your name, please?"
+    asyncio.run(listen(_Upload(soft)))
+    assert posted[0].get("mode") == "transcribe"
+    assert posted[0].get("language_code") == "en-IN"
 
 
 def test_a_lone_keyterm_is_not_a_turn(monkeypatch):
@@ -1277,10 +1356,15 @@ def test_a_full_english_sentence_returns_from_a_detected_language(monkeypatch):
 
     clear_translations()
     app_v3.reset_memory()
-    app_v3.note_detected_language("hi-IN", "3 BHK.")
-    app_v3.note_detected_language("en-IN", "3 BHK.")
+    app_v3.note_detected_language("te-IN", "3 BHK.")
+    app_v3.note_detected_language("kn-IN", "Khoramangala.")
+    assert app_v3.customer_language() == "en-IN"
+    app_v3.note_detected_language("hi-IN", "I would like to continue this call in Hindi please")
     assert app_v3.customer_language() == "hi-IN"
     app_v3.note_detected_language("en-IN", "I have more questions, can I ask?")
+    assert app_v3.customer_language() == "en-IN"
+    app_v3.reset_memory()
+    app_v3.note_detected_language("kn-IN", "Bhoganahalli.")
     assert app_v3.customer_language() == "en-IN"
     assert app_v3.conversation_memory["language_explicit"] is False
     assert app_v3.stt_language_code() == "unknown"
@@ -1746,7 +1830,7 @@ def test_a_hold_stays_quiet_before_the_open_question():
     assert "Math.round(0.45 / frameSeconds)" in page
 
 
-def test_an_east_place_question_boosts_panathur_not_townpark():
+def test_an_east_place_question_does_not_boost_the_place_names():
     import app_v3
     from local_call.server import stt_keyterms
 
@@ -1759,9 +1843,8 @@ def test_an_east_place_question_boosts_panathur_not_townpark():
         ),
     })
     terms = stt_keyterms()
-    assert "Panathur" in terms
-    assert "Sarjapur" in terms
-    assert "Whitefield" in terms
+    for place in ("Panathur", "Sarjapur", "Whitefield", "Koramangala", "Bhoganahalli"):
+        assert place not in terms
     assert "Townpark" not in terms
     assert "Electronic City" not in terms
 
@@ -1798,7 +1881,8 @@ def test_a_yes_to_altair_is_not_heard_as_bhoganahalli(monkeypatch):
     )
     app_v3.conversation_memory["last_agent_question"] = place
     listed = stt_keyterms()
-    assert "Bhoganahalli" in listed
+    assert "Bhoganahalli" not in listed
+    assert "Koramangala" not in listed
     assert transcript_is_only_keyterms("Bhoganahalli.") is False
 
     app_v3.conversation_memory["last_agent_question"] = (

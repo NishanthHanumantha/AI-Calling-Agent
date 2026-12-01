@@ -44,7 +44,8 @@ class CallLog:
         self.saved = False
         self.recording = None
         self.details = None
-        self._clips: list[bytes] = []
+        self._clips: dict[int, bytes] = {}
+        self._next_clip = 0
 
     def begin(self) -> None:
         self.__init__()
@@ -120,17 +121,29 @@ class CallLog:
     def note_translate(self, characters: int) -> None:
         self._add_characters("translation_characters", characters)
 
-    def note_clip(self, audio: bytes) -> None:
-        """One customer clip or one spoken clause, in the order it was heard."""
+    def reserve_clips(self, count: int) -> list[int]:
+        """Positions for one reply, given before any of its sentences are voiced."""
+        if count <= 0:
+            return []
+        with self._lock:
+            start = self._next_clip
+            self._next_clip += count
+            return list(range(start, self._next_clip))
+
+    def note_clip(self, audio: bytes, position: int | None = None) -> None:
+        """Keep one clip under its spoken position. A customer clip takes the next number."""
         if not audio:
             return
         with self._lock:
-            self._clips.append(bytes(audio))
+            if position is None:
+                position = self._next_clip
+                self._next_clip += 1
+            self._clips[int(position)] = bytes(audio)
 
     def write_recording(self, runs_dir: Path) -> None:
         """Write one file for this call. A mix that fails leaves the recording empty."""
         with self._lock:
-            pieces = list(self._clips)
+            pieces = [self._clips[key] for key in sorted(self._clips)]
         if not pieces:
             return
         try:

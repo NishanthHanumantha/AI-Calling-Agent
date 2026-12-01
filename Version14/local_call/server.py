@@ -155,6 +155,7 @@ class _Request:
 class Turn(BaseModel):
     text: str = ""
     opening: bool = True
+    position: int | None = None
 
 
 def spoken_reply(xml):
@@ -515,8 +516,9 @@ def speech_clauses(text):
 
 @local_app.post("/local/clauses")
 def list_clauses(turn: Turn):
-    """Return the clauses of a finished reply, in speaking order."""
-    return {"clauses": speech_clauses(turn.text or "")}
+    """Return the clauses of a finished reply, each with a position, in speaking order."""
+    clauses = speech_clauses(turn.text or "")
+    return {"clauses": clauses, "positions": call_log.reserve_clips(len(clauses))}
 
 
 def speaking_style(text):
@@ -849,7 +851,7 @@ def prepare_greeting():
         except Exception:
             continue
         if audio:
-            _greeting_ready[clause] = audio
+            _greeting_ready[clause] = tighten_internal_gaps(audio)
     print("GREETING READY:", len(_greeting_ready), flush=True)
 
 
@@ -1029,7 +1031,7 @@ async def speak_reply(turn: Turn):
     app_v3.conversation_memory["speech_language"] = language
     kept = _greeting_ready.get(english) if language not in app_v3.SPOKEN_LANGUAGES else None
     if kept:
-        call_log.note_clip(trimmed_clause(kept))
+        call_log.note_clip(trimmed_clause(kept), turn.position)
         return Response(
             content=kept,
             media_type="audio/wav",
@@ -1047,13 +1049,79 @@ async def speak_reply(turn: Turn):
         voice = "neerja"
         if not audio:
             return Response(status_code=502)
-        call_log.note_clip(audio)
+        call_log.note_clip(audio, turn.position)
         return Response(content=audio, media_type=media, headers=_voice_headers(started, voice, opening=turn.opening))
     return StreamingResponse(
-        _remembering_chunks(stream, first, pending),
+        _remembering_chunks(stream, first, pending, turn.position),
         media_type="audio/wav",
         headers=_voice_headers(started, "bulbul-ishita", {"X-Audio-Format": "wav"}, opening=turn.opening),
     )
+
+
+def tighten_internal_gaps(audio: bytes) -> bytes:
+    """Shorten a quiet hole between words. The start and the quiet tail stay."""
+    from local_call.phone import samples_to_wav, wav_to_samples
+
+    try:
+        samples, rate = wav_to_samples(audio)
+    except (ValueError, wave.Error):
+        return audio
+    count = len(samples)
+    if count == 0 or rate <= 0:
+        return audio
+    window = max(1, int(rate * 0.02))
+    keep = int(rate * 0.08)
+    limit = int(rate * 0.16)
+    fade = max(1, int(rate * 0.005))
+    flags = []
+    start = 0
+    while start + window <= count:
+        chunk = samples[start:start + window]
+        energy = sum(sample * sample for sample in chunk) / window
+        flags.append((energy ** 0.5) / 32768.0 >= 0.01)
+        start += window
+    if not flags:
+        return audio
+    runs = []
+    index = 0
+    while index < len(flags):
+        flag = flags[index]
+        end = index + 1
+        while end < len(flags) and flags[end] == flag:
+            end += 1
+        runs.append((index * window, min(count, end * window), flag))
+        index = end
+    output = []
+    changed = False
+    fade_in = False
+    for number, (begin, end, loud) in enumerate(runs):
+        piece = samples[begin:end]
+        if fade_in and piece:
+            span = min(fade, len(piece))
+            for step in range(span):
+                piece[step] = int(piece[step] * (step + 1) / span)
+            fade_in = False
+        if loud or not (
+            number > 0
+            and runs[number - 1][2]
+            and number + 1 < len(runs)
+            and runs[number + 1][2]
+            and (end - begin) > limit
+        ):
+            output.extend(piece)
+            continue
+        piece = piece[:keep]
+        span = min(fade, len(piece))
+        for step in range(span):
+            at = len(piece) - span + step
+            piece[at] = int(piece[at] * (span - step) / span)
+        output.extend(piece)
+        changed = True
+        fade_in = True
+    output.extend(samples[len(flags) * window:])
+    if not changed:
+        return audio
+    return samples_to_wav(output, rate)
 
 
 def trimmed_clause(audio: bytes) -> bytes:
@@ -1086,7 +1154,7 @@ def trimmed_clause(audio: bytes) -> bytes:
     return samples_to_wav(samples[: min(count, last_loud + keep)], rate)
 
 
-def _remembering_chunks(response, first, pending):
+def _remembering_chunks(response, first, pending, position=None):
     """Play the clause and keep the same bytes for the call recording."""
     collected = bytearray()
     try:
@@ -1096,7 +1164,10 @@ def _remembering_chunks(response, first, pending):
             yield chunk
     finally:
         if collected:
-            call_log.note_clip(trimmed_clause(bytes(collected)))
+            call_log.note_clip(
+                trimmed_clause(tighten_internal_gaps(bytes(collected))),
+                position,
+            )
 
 
 def _voice_headers(started: float, voice: str, extra: dict | None = None, opening: bool = True) -> dict:
@@ -1201,7 +1272,8 @@ def stt_keyterms():
         terms = ["SOBHA", "BHK"]
         part_question = "part of bengaluru" in low or "which part" in low
         if offered:
-            terms.extend(offered)
+            # The spoken place is matched from the transcript. Boosting the list pulls the last name.
+            pass
         elif part_question:
             terms.extend(["Bengaluru", "Bangalore", "North", "East", "South", "West"])
         elif "cover both" in low or "which one shall i" in low:
@@ -1339,14 +1411,15 @@ def transcribe_clip(audio: bytes, heard: str = "1") -> dict:
         return {"text": "", "error": "Speech transcription is not configured."}
     call_log.note_audio(wav_seconds(audio))
     started = time.perf_counter()
+    hearing_name = "your name" in (app_v3.conversation_memory.get("last_agent_question") or "").lower()
     response = requests.post(
         "https://api.sarvam.ai/speech-to-text",
         headers={"api-subscription-key": app_v3.SARVAM_API_KEY},
         files={"file": ("speech.wav", audio, "audio/wav")},
         data={
             "model": "saaras:v4",
-            "mode": "translate",
-            "language_code": app_v3.stt_language_code(),
+            "mode": "transcribe" if hearing_name else "translate",
+            "language_code": "en-IN" if hearing_name else app_v3.stt_language_code(),
             "keyterms": stt_keyterms(),
         },
         timeout=30,
