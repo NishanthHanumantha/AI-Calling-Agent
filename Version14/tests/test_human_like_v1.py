@@ -2319,6 +2319,7 @@ def _ready_for_the_open_question():
         ("A teeth.", "ask-name"),
         ("My name is Siddharth.", "store-name"),
         ("3 BHK.", "stay-english"),
+        ("Yes, maybe a 3BHK.", "stay-english"),
         ("Khoramangala.", "stay-english"),
         ("plots.", "stay-english"),
         ("own use.", "stay-english"),
@@ -2328,6 +2329,8 @@ def _ready_for_the_open_question():
         ("Panathar.", "place"),
         ("Kannamangala.", "place"),
         ("Bhoganahalli.", "place"),
+        ("Sarbajapura.", "place"),
+        ("I'm looking closer to SOBHA.", "place"),
         ("Ah no. Thank you.", "offer-visit"),
         ("No, not that much, thank you.", "offer-visit"),
         ("Okay, thank you.", "offer-visit"),
@@ -2363,16 +2366,24 @@ def test_a_reply_of_the_same_kind_follows_one_rule(speech, kind):
         return
     if kind == "place":
         _ready_for_an_east_place()
-        app_v3.note_detected_language("kn-IN", speech)
+        if speech != "I'm looking closer to SOBHA.":
+            app_v3.note_detected_language("kn-IN", speech)
+            assert app_v3.customer_language() == "en-IN"
         spoken, _, stage = _turn(speech)
         assert CALLS == []
-        assert app_v3.customer_language() == "en-IN"
+        if speech != "I'm looking closer to SOBHA.":
+            assert app_v3.customer_language() == "en-IN"
         low = spoken.lower()
         place = app_v3.conversation_memory["customer_place"]
         if speech == "Kannamangala.":
             assert place == "Kannamangala"
             assert "koramangala" not in low
             assert "infinia" not in low
+            return
+        if speech == "I'm looking closer to SOBHA.":
+            assert place is None
+            assert "closer to" in low
+            assert "sarjapur" in low
             return
         assert stage == "qualify"
         assert "closer to" not in low
@@ -2386,6 +2397,9 @@ def test_a_reply_of_the_same_kind_follows_one_rule(speech, kind):
             assert place == "Panathur"
             assert "neopolis" in low
             assert "ayana" in low
+        elif speech == "Sarbajapura.":
+            assert place == "Sarjapur"
+            assert "altair" in low
         else:
             assert place == "Bhoganahalli"
             assert "insignia" in low

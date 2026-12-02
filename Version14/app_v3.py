@@ -3997,7 +3997,10 @@ def _catalog_or_model(user_text):
         return answer_then_ask(user_text, question or catalog.AREA_QUESTION)
     if _repeats_the_open_question(reply) and not _script_owns(user_text):
         conversation_memory.update(saved)
-        return answer_then_ask(user_text, conversation_memory.get("last_agent_question"))
+        question = conversation_memory.get("last_agent_question") or ""
+        if "closer to" in question.lower():
+            return route_known(question)
+        return answer_then_ask(user_text, question)
     return route_known(reply)
 
 
@@ -4887,7 +4890,11 @@ def note_detected_language(code, text=""):
     """Leave English on a detection. A full English sentence can return from one."""
     if conversation_memory.get("language_explicit"):
         return
-    if text and (_only_a_catalog_place(text) or not _full_english_sentence(text)):
+    if text and (
+        _only_a_catalog_place(text)
+        or not _full_english_sentence(text)
+        or catalog.bedrooms_named(text) is not None
+    ):
         return
     if customer_language() == "en-IN" and code in SPOKEN_LANGUAGES:
         conversation_memory["customer_language"] = code

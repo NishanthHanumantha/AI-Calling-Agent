@@ -1795,6 +1795,26 @@ def test_a_failed_greeting_is_decoded_as_wav_and_does_not_listen():
     assert started < heard < kept < barge
 
 
+def test_the_microphone_stays_open_for_the_whole_call():
+    page = Path(__file__).resolve().parents[1].joinpath("local_call", "index.html").read_text(encoding="utf-8")
+    assert "echoCancellation: true" in page
+    assert "noiseSuppression: true" in page
+    assert "autoGainControl: true" in page
+    assert "echoCancellation: false" not in page
+    assert "getUserMedia(MIC)" in page
+    assert "if (!active || capture) return;" in page
+    ended = page[page.index("source.onended"):page.index("audio.paused = false")]
+    assert "releaseMic()" not in ended
+    hangup = page[page.index("async function endCall"):page.index("hangupBtn.addEventListener")]
+    assert "releaseMic()" in hangup
+    start = page[page.index("startBtn.addEventListener"):page.index("doneBtn.addEventListener")]
+    assert start.index('openCapture("interrupt")') < start.index('agentTurn("/local/start")')
+    assert 'latencyHint: "balanced"' in page
+    assert "audioWorklet" in page
+    assert 'registerProcessor("mic-reader"' in page
+    assert "createScriptProcessor(4096, 1, 1)" in page
+
+
 def test_speech_during_the_greeting_is_sent_without_stopping_it():
     page = Path(__file__).resolve().parents[1].joinpath("local_call", "index.html").read_text(encoding="utf-8")
     started = page.index("source.start()")
@@ -1843,7 +1863,7 @@ def test_an_east_place_question_does_not_boost_the_place_names():
         ),
     })
     terms = stt_keyterms()
-    for place in ("Panathur", "Sarjapur", "Whitefield", "Koramangala", "Bhoganahalli"):
+    for place in ("Panathur", "Sarjapur", "Whitefield", "Koramangala", "Bhoganahalli", "SOBHA", "BHK"):
         assert place not in terms
     assert "Townpark" not in terms
     assert "Electronic City" not in terms

@@ -56,7 +56,7 @@ def test_the_list_uses_the_sales_sheet_and_leaves_recording_empty(tmp_path):
     assert listed[0]["phone"] == ""
 
 
-def test_a_call_that_stops_at_the_name_stays_off_the_list(tmp_path):
+def test_a_call_that_stops_at_the_name_stays_in_the_dialled_list(tmp_path):
     _write(
         tmp_path,
         "20261125T123351Z",
@@ -80,7 +80,10 @@ def test_a_call_that_stops_at_the_name_stays_off_the_list(tmp_path):
 
     listed = list_calls(tmp_path, tmp_path / "missing.xlsx")
 
-    assert [call["name"] for call in listed] == ["Prasanna"]
+    assert [(call["name"], call["progressed"]) for call in listed] == [
+        ("Written", False),
+        ("Prasanna", True),
+    ]
 
 
 def test_opening_a_call_keeps_the_spoken_order_and_who_wrote_the_reply(tmp_path):
@@ -243,7 +246,8 @@ def test_metrics_count_every_saved_call_and_the_three_visit_results(tmp_path):
     payload = dashboard_payload(tmp_path, tmp_path / "missing.xlsx")
     metrics = payload["metrics"]
 
-    assert [call["name"] for call in payload["calls"]] == ["Silent", "Meera", "Ravi", "Asha"]
+    assert [call["name"] for call in payload["calls"]] == ["Silent", "Meera", "Ravi", "Asha", "Written"]
+    assert next(call["progressed"] for call in payload["calls"] if call["name"] == "Written") is False
     assert metrics["calls"] == 5
     assert metrics["listed"] == 4
     assert metrics["connected"] == 4
@@ -270,6 +274,9 @@ def test_metrics_count_every_saved_call_and_the_three_visit_results(tmp_path):
     page = Path(__file__).resolve().parents[1].joinpath("local_call", "calls.html").read_text(encoding="utf-8")
     assert '["Visit Date", call.visit_day]' in page
     assert '["Visit Slot", call.visit_time]' in page
+    assert 'let metricFilter = "spoke";' in page
+    assert 'metricFilter === key ? "spoke" : key' in page
+    assert "stay off the list" not in page
     assert asha["connected"] is True
     assert asha["spoke"] is True
 

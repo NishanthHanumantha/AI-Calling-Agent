@@ -1269,7 +1269,7 @@ def stt_keyterms():
         terms = ["yes", "sure", "yeah", *_offered_project_names()]
     else:
         offered = app_v3.catalog.places_mentioned(last) if "closer to" in low else []
-        terms = ["SOBHA", "BHK"]
+        terms = [] if offered else ["SOBHA", "BHK"]
         part_question = "part of bengaluru" in low or "which part" in low
         if offered:
             # The spoken place is matched from the transcript. Boosting the list pulls the last name.
@@ -1466,6 +1466,8 @@ def transcribe_clip(audio: bytes, heard: str = "1") -> dict:
         "reason": "kept" if transcript else "empty",
         "chars": len(transcript),
         "heard_text": transcript[:80],
+        "language_code": body.get("language_code"),
+        "spoken_language": app_v3.customer_language(),
     })
     # #endregion
     return {"text": transcript}

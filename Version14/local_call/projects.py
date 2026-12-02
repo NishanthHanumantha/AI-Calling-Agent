@@ -375,6 +375,13 @@ def _with_place_spellings(text):
     def swap(match):
         word = match.group(0)
         near = [place for place in places if _one_letter_away(word, place)]
+        if (
+            not near
+            and len(word) >= 8
+            and word.startswith("sar")
+            and "pur" in word
+        ):
+            near = [place for place in places if place == "sarjapur"]
         if len(near) == 1:
             return near[0]
         return word

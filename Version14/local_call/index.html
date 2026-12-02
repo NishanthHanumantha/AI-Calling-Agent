@@ -487,7 +487,13 @@
     function unlockVoice() {
       const Context = window.AudioContext || window.webkitAudioContext;
       if (!Context) return null;
-      if (!voiceCtx) voiceCtx = new Context();
+      if (!voiceCtx) {
+        try {
+          voiceCtx = new Context({ latencyHint: "balanced" });
+        } catch (error) {
+          voiceCtx = new Context();
+        }
+      }
       const pending = voiceCtx.resume();
       if (pending && pending.catch) pending.catch(() => {});
       const silent = voiceCtx.createBuffer(1, 1, voiceCtx.sampleRate);
@@ -626,7 +632,7 @@
               if (settled) return;
               const stopped = audio._stop;
               session.closed = true;
-              if (capture && capture.phase === "interrupt") releaseMic();
+              if (capture) capture.onInterrupt = null;
               URL.revokeObjectURL(url);
               if (currentAudio === audio) currentAudio = null;
               if (liveSpeech === session) liveSpeech = null;
@@ -891,6 +897,7 @@
 
     function releaseMic() {
       if (!capture) return;
+      if (capture.processor.port) capture.processor.port.onmessage = null;
       capture.processor.onaudioprocess = null;
       capture.processor.disconnect();
       capture.source.disconnect();
@@ -957,27 +964,40 @@
     function finishCapture() {
       if (!capture) return null;
       const current = capture;
-      releaseMic();
-      if (!current.heardSpeech || current.speechStart < 0) {
-        dbg("A", "capture empty", {
-          phase: current.phase,
-          heard: current.heardSpeech,
-          parts: current.parts.length,
-          maxLevel: Math.round((current.maxLevel || 0) * 1000) / 1000,
-          maxRun: current.maxRun || 0,
-          speechNeeded: current.speechNeeded,
-          threshold: Math.round(speechThreshold(current) * 1000) / 1000,
-          noiseFloor: Math.round((current.noiseFloor || 0) * 1000) / 1000,
-          sampleRate: current.context.sampleRate
-        });
+      const heard = current.heardSpeech && current.speechStart >= 0;
+      const parts = current.parts.slice();
+      const startAt = Math.max(0, current.speechStart - current.leadBuffers);
+      const sampleRate = current.context.sampleRate;
+      const logged = {
+        phase: current.phase,
+        heard: current.heardSpeech,
+        parts: current.parts.length,
+        maxLevel: Math.round((current.maxLevel || 0) * 1000) / 1000,
+        maxRun: current.maxRun || 0,
+        speechNeeded: current.speechNeeded,
+        threshold: Math.round(speechThreshold(current) * 1000) / 1000,
+        noiseFloor: Math.round((current.noiseFloor || 0) * 1000) / 1000,
+        sampleRate: current.context.sampleRate
+      };
+      current.parts = [];
+      current.room = [];
+      current.heardSpeech = false;
+      current.speechBuffers = 0;
+      current.speechStart = -1;
+      current.pendingStart = -1;
+      current.quietBuffers = 0;
+      current.loudBuffers = 0;
+      current.gapBuffers = 0;
+      current.afterInterrupt = false;
+      current.maxLevel = 0;
+      current.maxRun = 0;
+      clearTimeout(current.maxTimer);
+      current.maxTimer = 0;
+      if (!heard) {
+        dbg("A", "capture empty", logged);
         return null;
       }
-      const start = Math.max(0, current.speechStart - current.leadBuffers);
-      const merged = downsample(
-        mergeSamples(current.parts.slice(start)),
-        current.context.sampleRate,
-        16000
-      );
+      const merged = downsample(mergeSamples(parts.slice(startAt)), sampleRate, 16000);
       if (merged.length < 16000 * 0.25) return null;
       return encodeWav(merged, 16000);
     }
@@ -1011,7 +1031,8 @@
     async function holdQuiet(seconds) {
       clearTimeout(holdTimer);
       setStatus("Waiting.");
-      await openCapture("customer");
+      if (capture) useCapture("customer");
+      else await openCapture("customer");
       if (capture) {
         clearTimeout(capture.maxTimer);
         capture.maxTimer = 0;
@@ -1020,13 +1041,69 @@
         holdQuietDone = resolve;
         holdTimer = setTimeout(() => {
           holdTimer = 0;
-          releaseMic();
           finishHold(false);
         }, Math.max(1, Number(seconds) || 45) * 1000);
       });
     }
 
     let openingMic = null;
+    let micModuleUrl = "";
+
+    function micReaderProgram() {
+      return [
+        "class MicReader extends AudioWorkletProcessor {",
+        "  constructor() {",
+        "    super();",
+        "    this.pending = new Float32Array(4096);",
+        "    this.filled = 0;",
+        "  }",
+        "  process(inputs, outputs) {",
+        "    const output = outputs[0] && outputs[0][0];",
+        "    if (output) output.fill(0);",
+        "    const incoming = inputs[0] && inputs[0][0];",
+        "    const channel = incoming || new Float32Array(128);",
+        "    let offset = 0;",
+        "    while (offset < channel.length) {",
+        "      const take = Math.min(channel.length - offset, 4096 - this.filled);",
+        "      this.pending.set(channel.subarray(offset, offset + take), this.filled);",
+        "      this.filled += take;",
+        "      offset += take;",
+        "      if (this.filled === 4096) {",
+        "        this.port.postMessage(this.pending);",
+        "        this.pending = new Float32Array(4096);",
+        "        this.filled = 0;",
+        "      }",
+        "    }",
+        "    return true;",
+        "  }",
+        "}",
+        'registerProcessor("mic-reader", MicReader);'
+      ].join("\n");
+    }
+
+    async function openMicReader(context) {
+      if (context.audioWorklet && context._micWorklet !== false) {
+        try {
+          if (!context._micWorklet) {
+            if (!micModuleUrl) {
+              micModuleUrl = URL.createObjectURL(new Blob([micReaderProgram()], { type: "application/javascript" }));
+            }
+            await context.audioWorklet.addModule(micModuleUrl);
+            context._micWorklet = true;
+          }
+          return new AudioWorkletNode(context, "mic-reader", {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            channelCount: 1,
+            channelCountMode: "explicit",
+            outputChannelCount: [1]
+          });
+        } catch (error) {
+          context._micWorklet = false;
+        }
+      }
+      return context.createScriptProcessor(4096, 1, 1);
+    }
 
     async function openCapture(phase) {
       if (!active || capture) return;
@@ -1069,7 +1146,7 @@
       const resumed = context.resume();
       if (resumed && resumed.then) await resumed;
       const source = context.createMediaStreamSource(stream);
-      const processor = context.createScriptProcessor(4096, 1, 1);
+      const processor = await openMicReader(context);
       const mute = context.createGain();
       mute.gain.value = 0;
       const frameSeconds = 4096 / context.sampleRate;
@@ -1093,7 +1170,9 @@
         if (!capture || busy) return;
         if (capture.phase === "greeting" && capture.speechHeld) return;
         if (capture.phase === "customer" && performance.now() < capture.ignoreUntil) return;
-        const channel = new Float32Array(event.inputBuffer.getChannelData(0));
+        const channel = event && event.inputBuffer
+          ? new Float32Array(event.inputBuffer.getChannelData(0))
+          : event;
         capture.parts.push(channel);
         const level = levelOf(channel, capture.context.sampleRate);
         if (capture.phase === "interrupt") {
@@ -1225,6 +1304,7 @@
         }
         capture.maxRun = Math.max(capture.maxRun || 0, capture.speechBuffers);
       };
+      if (processor.port) processor.port.onmessage = (message) => processor.onaudioprocess(message.data);
       source.connect(processor);
       processor.connect(mute);
       mute.connect(context.destination);
@@ -1236,15 +1316,34 @@
       }
     }
 
+    function useCapture(phase) {
+      if (!capture) return;
+      capture.phase = phase;
+      capture.parts = [];
+      capture.heardSpeech = false;
+      capture.speechBuffers = 0;
+      capture.speechStart = -1;
+      capture.pendingStart = -1;
+      capture.quietBuffers = 0;
+      capture.loudBuffers = 0;
+      capture.gapBuffers = 0;
+      capture.afterInterrupt = false;
+      capture.speechHeld = false;
+      capture.onInterrupt = null;
+      capture.ignoreUntil = phase === "customer" ? performance.now() + 400 : 0;
+      if (phase === "customer") {
+        doneBtn.disabled = false;
+        armSilenceTimer();
+      }
+    }
+
     async function armBargeIn(session) {
       if (!active || !session || session.closed) return;
-      await openCapture("interrupt");
-      if (session.closed || liveSpeech !== session) {
-        if (capture && capture.phase === "interrupt") releaseMic();
-        return;
-      }
-      if (!capture) return;
+      if (!capture) await openCapture("interrupt");
+      if (session.closed || liveSpeech !== session || !capture) return;
       capture.phase = "interrupt";
+      capture.loudBuffers = 0;
+      capture.pendingStart = -1;
       capture.onInterrupt = () => {
         capture.phase = "customer";
         capture.heardSpeech = true;
@@ -1265,8 +1364,12 @@
     }
 
     async function listen() {
-      if (!active || busy || capture) return;
+      if (!active || busy) return;
       setStatus("Listening. Speak, then pause, or click Done speaking.");
+      if (capture) {
+        useCapture("customer");
+        return;
+      }
       await openCapture("customer");
     }
 
@@ -1347,8 +1450,6 @@
           missedClause();
           return;
         }
-        if (outcome === "failed" && capture) releaseMic();
-        else if (outcome === "interrupted" && capture && capture.phase !== "customer") releaseMic();
         cancelPlayback();
         replyHanded = true;
       }
@@ -1438,6 +1539,8 @@
       startBtn.disabled = true;
       hangupBtn.disabled = false;
       try {
+        await openCapture("interrupt");
+        if (!active) return;
         await agentTurn("/local/start");
       } catch (error) {
         endCall(error.message);

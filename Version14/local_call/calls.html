@@ -316,7 +316,7 @@
     let calls = [];
     let metrics = {};
     let selectedId = "";
-    let metricFilter = "";
+    let metricFilter = "spoke";
 
     function money(value) {
       if (value === null || value === undefined || value === "") return "Not priced";
@@ -579,7 +579,7 @@
           button.append(rate);
         }
         button.addEventListener("click", () => {
-          metricFilter = metricFilter === key ? "" : key;
+          metricFilter = metricFilter === key ? "spoke" : key;
           showMetrics();
           renderCards();
         });
@@ -589,13 +589,11 @@
       const spoken = clockLabel(metrics.spoken_seconds) || "0s";
       const average = metrics.average_seconds == null ? "—" : clockLabel(metrics.average_seconds);
       bandLine.textContent = "Agent spoke " + agent + " · Customers spoke " + spoken + " · Average call " + average + " · Sarvam " + money(metrics.cost);
-      const hidden = (metrics.calls || 0) > (metrics.listed || 0);
-      bandNote.hidden = !hidden;
-      bandNote.textContent = hidden ? "Calls that stop after the name stay off the list." : "";
+      bandNote.hidden = true;
     }
 
     function showList() {
-      metricFilter = "";
+      metricFilter = "spoke";
       selectedId = "";
       document.body.classList.remove("focused");
       showMetrics();

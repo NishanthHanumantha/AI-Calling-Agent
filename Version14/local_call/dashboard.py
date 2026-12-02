@@ -71,16 +71,20 @@ def list_calls(runs_dir: Path, sheet_path: Path | None = None) -> list[dict]:
 
 
 def dashboard_payload(runs_dir: Path, sheet_path: Path | None = None) -> dict:
-    """The review list, plus counts for every saved call. Name-only calls stay off the list."""
+    """Every saved call, plus counts. The Sarvam total stays on the calls that reached a question."""
     folder = Path(runs_dir)
     sheet = _sales_index(sheet_path)
     records = _records(folder)
     calls = []
+    listed = []
     for record in records:
         sheet_row = sheet.get(record["call_id"]) or {}
-        if _reached_a_question(record, sheet_row):
-            calls.append(summarize(record, sheet_row, folder))
-    return {"calls": calls, "metrics": _metrics(records, sheet, folder, calls)}
+        summary = summarize(record, sheet_row, folder)
+        summary["progressed"] = _reached_a_question(record, sheet_row)
+        calls.append(summary)
+        if summary["progressed"]:
+            listed.append(summary)
+    return {"calls": calls, "metrics": _metrics(records, sheet, folder, listed)}
 
 
 def _records(folder: Path) -> list[dict]:
