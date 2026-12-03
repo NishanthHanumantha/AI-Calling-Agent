@@ -29,6 +29,6 @@ A later call loads the card before the greeting. A yes skips steps already store
 
 Checked offline, no phone: Purnachandra continues from SOBHA Valley View near Banashankari. Rahul (Townpark) and Kavya (Neopolis) return to the deferred visit. Milan (Insignia) continues the open project. A different number still hears the first greeting. `tests/test_customer_memory.py`: 8 passed.
 
-## Next build
+## Stakeholder report
 
-Stakeholder Word report. Plan: `Version14/how_the_ai_agent_works_3Dec2026.plan.md`. Output: `Version14/How_the_AI_Agent_Works_3Dec2026.docx`. Four flowcharts (turn path with a dashed Exotel side path, script decision and fact sources, the two model doors and post-checks, project matching). Slides and a code-explanation file come later from that document. Do not start the report until asked.
+Written: `Version14/How_the_AI_Agent_Works_3Dec2026.docx`. Builder: `Version14/docs/build_how_it_works.py`. Four figures are in `Version14/docs/figures/`. Word hung while saving the PDF, so there is no PDF yet. Slides and a code-explanation file come later from that document. Do not rebuild the report unless asked.
