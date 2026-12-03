@@ -260,7 +260,7 @@ class PhoneSession:
         print("EXOTEL SAMPLE RATE:", self.rate)
         if call_log.turns and not call_log.saved:
             _save_and_score()
-        response = await app_v3.voice()
+        response = await app_v3.voice(self.dialed_number)
         if self.dialed_number:
             app_v3.conversation_memory["dialed_number"] = self.dialed_number
         call_log.begin()

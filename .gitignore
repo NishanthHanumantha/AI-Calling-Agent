@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 .env
 venv/
+Version14/local_call/runs/customers/
 
 # Cursor command wrappers. They snapshot the process environment.
 ps-script-*.ps1

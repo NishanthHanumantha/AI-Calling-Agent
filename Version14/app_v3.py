@@ -148,6 +148,9 @@ conversation_memory = {
     "customer_language": "en-IN",
     "language_explicit": False,
     "dialed_number": "",
+    "returning": False,
+    "previous_turns": [],
+    "prior_calls": 0,
     "unstored_topics": [],
     "open_question": None,
     "speech_language": "en-IN",
@@ -1210,12 +1213,16 @@ def generate_response(user_query, intent, brochure_context, top_score):
         )
 
     stage = conversation_memory.get("stage") or "greeting"
+    cards = "\n".join(catalog.card(project) for project in _focused_projects())
+    card_block = f"Project card:\n{cards}\n\n" if cards else ""
     user_prompt = (
         f"Customer said: {user_query}\n"
         f"Detected topic: {intent}\n"
         f"Current stage: {stage}\n"
         f"{known_line}\n"
         f"{continuation}\n\n"
+        f"{_previous_call_block()}"
+        f"{card_block}"
         f"{combined_context}\n\n"
         "Speak only the reply to this customer."
     )
@@ -1304,7 +1311,7 @@ def is_clear_negative(text):
     if contains_word(text_lower, "no") and len(text_lower.split()) <= 3:
         return True
     negative_phrases = [
-        "nope", "nah", "not now", "no thanks", "not interested",
+        "nope", "nah", "not now", "no thanks", "not really", "not interested",
         "no more questions", "nothing else", "that's all", "thats all",
     ]
     return any(phrase in text_lower for phrase in negative_phrases)
@@ -1364,6 +1371,26 @@ def approves_the_price(text):
     ) is not None
 
 
+AGREEMENT_WORDS = {
+    "yes", "yeah", "yea", "ya", "yah", "yep", "yup",
+    "sure", "ok", "okay", "fine", "great", "alright",
+}
+WHOLE_REPLY_YES = {"right", "correct"}
+
+
+def _cleaned_reply(text):
+    """Letters only, so a trailing period does not hide a one-word yes."""
+    cleaned = re.sub(r"[^a-z\s]", " ", (text or "").lower())
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def agrees(text):
+    """A yes. Right and correct count only when the whole reply is that word."""
+    if _cleaned_reply(text) in WHOLE_REPLY_YES:
+        return True
+    return any(contains_word(text or "", word) for word in AGREEMENT_WORDS)
+
+
 def is_positive(text):
     """Detect whether the customer gave a positive response."""
     text_lower = text.lower()
@@ -1373,10 +1400,7 @@ def is_positive(text):
         return False
     if re.search(r"\b(i would like|tell me|what about|how about|know about)\b", text_lower):
         return False
-    return any(
-        contains_word(text_lower, word)
-        for word in ["yes", "yeah", "sure", "ok", "okay", "fine", "great", "yep", "yup"]
-    )
+    return agrees(text)
 
 
 def available_to_talk(text):
@@ -1399,10 +1423,7 @@ def agrees_to_talk_now(text):
         return False
     if re.search(r"\b(?:tell me now|you can tell me)\b", low):
         return True
-    return (
-        re.search(r"\b(?:yes|yeah|yep|yup|sure|ok|okay)\b", low) is not None
-        and re.search(r"\bnow\b", low) is not None
-    )
+    return agrees(low) and re.search(r"\bnow\b", low) is not None
 
 
 def asks_to_call_later(text):
@@ -1693,7 +1714,7 @@ def accepts_the_offered_visit(text):
         return False
     if wants_site_visit(text):
         return True
-    return re.search(r"\b(yes|yeah|yep|yup|sure)\b", text or "", re.I) is not None
+    return agrees(text)
 
 
 def last_question_offers_materials():
@@ -1895,10 +1916,7 @@ def is_short_continuation(text):
     cleaned = re.sub(r"[^\w\s]", "", (text or "").lower()).strip()
     if not cleaned or len(cleaned.split()) > 3 or is_clear_negative(cleaned):
         return False
-    if cleaned in {
-        "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "fine",
-        "yes please", "okay sure", "ok sure",
-    }:
+    if cleaned in AGREEMENT_WORDS | WHOLE_REPLY_YES | {"yes please", "okay sure", "ok sure"}:
         return True
     if cleaned in {"configuration", "configurations"}:
         last_question = (conversation_memory.get("last_agent_question") or "").lower()
@@ -3712,6 +3730,9 @@ def reset_memory():
     conversation_memory["customer_language"] = "en-IN"
     conversation_memory["language_explicit"] = False
     conversation_memory["dialed_number"] = ""
+    conversation_memory["returning"] = False
+    conversation_memory["previous_turns"] = []
+    conversation_memory["prior_calls"] = 0
     conversation_memory["unstored_topics"] = []
     conversation_memory["speech_language"] = "en-IN"
     conversation_memory["clause_pairs"] = []
@@ -4033,7 +4054,7 @@ def unmatched_model_answer(user_text):
         "model": MODEL,
         "messages": [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"Customer said: {user_text}"},
+            {"role": "user", "content": f"{_previous_call_block()}Customer said: {user_text}"},
         ],
         "temperature": 0.1,
         "max_tokens": 120,
@@ -4299,7 +4320,7 @@ _NAME_LEAD = re.compile(
     re.I,
 )
 _NAME_YES = re.compile(
-    r"^(?:yes|yeah|yep|sure|okay|ok)\s+",
+    r"^(?:" + "|".join(sorted(AGREEMENT_WORDS, key=len, reverse=True)) + r")\s+",
     re.I,
 )
 _NAME_FILLER = {
@@ -4316,7 +4337,7 @@ def _bare_yes(text):
     """Yes, with no name in the same reply."""
     cleaned = re.sub(r"[^a-z\s]", " ", (text or "").lower())
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    return cleaned in {"yes", "yeah", "yep", "yup", "sure"}
+    return cleaned in AGREEMENT_WORDS | WHOLE_REPLY_YES
 
 
 def _declines_the_name(text):
@@ -4409,7 +4430,7 @@ def _name_needs_another_ask(user_text, name):
 def _finish_name_turn(user_text):
     """Store a name once, then speak the catalog line that the greeting yes already earned."""
     name = ""
-    if not _declines_the_name(user_text):
+    if not _declines_the_name(user_text) and not _bare_yes(user_text):
         name = _customer_name_from(user_text)
     if _name_needs_another_ask(user_text, name) and not conversation_memory.get("name_reasked"):
         conversation_memory["name_reasked"] = True
@@ -4928,18 +4949,25 @@ def _heard_the_offer(text):
 
 
 def _accepts_the_offer(user_text):
-    """A yes to the one project just offered, including 'let me know about that'."""
+    """A yes to the one project just offered, including 'interested to know about it'."""
     if re.search(r"\bvisit\b", user_text or "", re.I):
+        return False
+    if is_clear_negative(user_text):
         return False
     if is_positive(user_text) or re.search(r"\byes\b", user_text or "", re.I):
         return True
     low = (user_text or "").lower()
     if re.search(r"\bthat(?:'s| is) what i asked\b", low):
         return True
-    return re.search(
-        r"\b(?:let me know|tell me) about (?:that|it|this)\b|\byou can let me know\b",
+    if re.search(
+        r"\b(?:let me know|tell me|interested to know|know) about (?:that|it|this|the project)\b"
+        r"|\byou can let me know\b",
         low,
-    ) is not None
+    ):
+        return True
+    if is_direct_project_question(user_text):
+        return False
+    return re.search(r"\b(?:sounds good|go ahead|that works)\b", low) is not None
 
 
 def _remember_place_line(line):
@@ -5488,20 +5516,213 @@ def share_close_line():
 # START CALL
 # =====================================================
 
+FIRST_GREETING = (
+    "Hi, this is Sobha Limited calling. I'm getting in touch about our residential projects in Bengaluru. "
+    "Is now a good time for a quick call?"
+)
+
+
+def _projects_from(field):
+    return [
+        catalog.BY_ID[item]
+        for item in (conversation_memory.get(field) or [])
+        if item in catalog.BY_ID
+    ]
+
+
+def _known_projects():
+    return _projects_from("active_project_ids") or _projects_from("pending_project_ids")
+
+
+def _known_project_phrase():
+    projects = _known_projects()
+    if not projects:
+        return ""
+    if len(projects) == 1:
+        return projects[0]["spoken"]
+    return f"{projects[0]['spoken']} and {projects[1]['spoken']}"
+
+
+def _noted_when():
+    day = (conversation_memory.get("visit_day") or "").strip()
+    slot = (conversation_memory.get("selected_slot") or "").strip()
+    if day and slot:
+        return f" for {day} at {slot}"
+    if day:
+        return f" for {day}"
+    if slot:
+        return f" at {slot}"
+    return ""
+
+
+def _apply_customer_card(card):
+    """Copy stored preferences. The stage and the waiting flags stay on this call."""
+    preferences = (card or {}).get("preferences") or {}
+    for field in (
+        "customer_name",
+        "customer_language",
+        "language_explicit",
+        "customer_part",
+        "customer_place",
+        "customer_purpose",
+        "customer_bedrooms",
+        "customer_configuration",
+        "wants_plot",
+        "price_ceiling",
+        "price_strict",
+        "active_project_ids",
+        "pending_project_ids",
+        "visit_outcome",
+        "visit_day",
+        "selected_slot",
+        "callback_when",
+    ):
+        if field not in preferences:
+            continue
+        value = preferences[field]
+        if value is None or value == "" or value == []:
+            continue
+        conversation_memory[field] = list(value) if isinstance(value, list) else value
+    conversation_memory["returning"] = True
+    conversation_memory["previous_turns"] = list((card or {}).get("turns") or [])
+    conversation_memory["prior_calls"] = int((card or {}).get("calls") or 1)
+
+
+def _previous_call_block():
+    """What the last call already established, for a turn the script sends to the model."""
+    if not conversation_memory.get("returning"):
+        return ""
+    lines = ["Previous call:"]
+    name = (conversation_memory.get("customer_name") or "").strip()
+    if name:
+        lines.append(f"Name: {name}")
+    if conversation_memory.get("customer_part"):
+        lines.append(f"Part: {conversation_memory['customer_part']}")
+    if conversation_memory.get("customer_place"):
+        lines.append(f"Place: {conversation_memory['customer_place']}")
+    if conversation_memory.get("customer_purpose"):
+        lines.append(f"Purpose: {conversation_memory['customer_purpose']}")
+    if conversation_memory.get("customer_configuration"):
+        lines.append(f"Configuration: {conversation_memory['customer_configuration']}")
+    project = _known_project_phrase()
+    if project:
+        lines.append(f"Project: {project}")
+    if conversation_memory.get("visit_outcome"):
+        lines.append(f"Visit: {conversation_memory['visit_outcome']}")
+    for turn in (conversation_memory.get("previous_turns") or [])[-4:]:
+        if (turn.get("customer") or "").strip():
+            lines.append(f"Customer: {turn['customer']}")
+        if (turn.get("reply") or "").strip():
+            lines.append(f"Agent: {turn['reply']}")
+    lines.append("This is not the first conversation. Do not ask again for a preference already listed.")
+    return "\n".join(lines) + "\n\n"
+
+
+def opening_line():
+    """The first sentence. A known number continues. A new number hears today's greeting."""
+    if not conversation_memory.get("returning"):
+        return FIRST_GREETING
+    name = (conversation_memory.get("customer_name") or "").strip()
+    lead = f"Hi {name}, this is Sobha Limited calling again." if name else (
+        "Hi, this is Sobha Limited calling again."
+    )
+    outcome = conversation_memory.get("visit_outcome")
+    project = _known_project_phrase()
+    if outcome == "Clear yes":
+        target = project or "the project"
+        return (
+            f"{lead} Your visit to {target} is already noted{_noted_when()}. "
+            "Is now a good time to continue?"
+        )
+    if outcome == "Clear no":
+        return f"{lead} Last time you preferred not to go ahead. Is now a good time to continue?"
+    if outcome == "Will check and confirm later":
+        target = project or "the project"
+        return (
+            f"{lead} Last time you wanted to check and confirm a visit to {target}. "
+            "Is now a good time to continue?"
+        )
+    place = (conversation_memory.get("customer_place") or "").strip()
+    part = (conversation_memory.get("customer_part") or "").strip()
+    if project and place:
+        return (
+            f"{lead} Last time we were looking at {project} near {place}. "
+            "Is now a good time to continue?"
+        )
+    if project:
+        return f"{lead} Last time we were looking at {project}. Is now a good time to continue?"
+    if place:
+        return f"{lead} You were looking near {place}. Is now a good time to continue?"
+    if part:
+        return f"{lead} You were looking at {part} Bengaluru. Is now a good time to continue?"
+    return f"{lead} Is now a good time to continue?"
+
+
+def _resume_line():
+    """The next line after a returning customer says yes. Known steps are not asked again."""
+    outcome = conversation_memory.get("visit_outcome")
+    project = _known_project_phrase()
+    if outcome == "Clear yes":
+        target = project or "the project"
+        conversation_memory["stage"] = "closed"
+        return f"Your visit to {target} is already noted{_noted_when()}. Have a good day."
+    if outcome == "Clear no":
+        conversation_memory["stage"] = "closed"
+        return "Last time you preferred not to go ahead. I will leave it there. Have a good day."
+    if outcome == "Will check and confirm later":
+        if not conversation_memory.get("active_project_ids"):
+            conversation_memory["active_project_ids"] = list(
+                conversation_memory.get("pending_project_ids") or []
+            )
+        conversation_memory["stage"] = "propose_slot"
+        conversation_memory["visit_offered"] = True
+        conversation_memory["catalog_done"] = True
+        return visit_schedule_question()
+    opened = _projects_from("active_project_ids")
+    if opened:
+        conversation_memory["stage"] = "answer_faq"
+        conversation_memory["catalog_done"] = True
+        conversation_memory["price_stated"] = True
+        conversation_memory["open_project_asked"] = True
+        return f"We can continue with {project}. {_open_project_question()}"
+    waiting = _projects_from("pending_project_ids")
+    if waiting:
+        conversation_memory["stage"] = "qualify"
+        conversation_memory["awaiting_suggestion"] = True
+        conversation_memory["pending_project_ids"] = [item["id"] for item in waiting]
+        return catalog.suggestion(waiting, bedrooms=_stated_bedrooms())
+    if conversation_memory.get("customer_part") or conversation_memory.get("customer_place"):
+        conversation_memory["part_asked"] = True
+    if conversation_memory.get("customer_bedrooms") is not None:
+        conversation_memory["config_prompted"] = True
+    if conversation_memory.get("customer_purpose"):
+        conversation_memory["purpose_prompted"] = True
+    question = _next_catalog_question()
+    if question:
+        return question
+    return _suggest_catalog()
+
+
+def begin_call(number=""):
+    """Reset this call, then restore a card for the dialed number before the greeting."""
+    from local_call.customer_memory import load_card
+
+    reset_memory()
+    conversation_memory["dialed_number"] = (number or "").strip()
+    card = load_card(number) if (number or "").strip() else None
+    if card:
+        _apply_customer_card(card)
+    return opening_line()
+
 
 @app.api_route("/voice", methods=["GET", "POST"])
-async def voice():
+async def voice(number: str = ""):
     """Start the call and begin the greeting stage (GET or POST — Twilio may use either)."""
     try:
-        reset_memory()
-
         twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
 
-{gather_block(
-    "Hi, this is Sobha Limited calling. I'm getting in touch about our residential projects in Bengaluru. "
-    "Is now a good time for a quick call?"
-)}
+{gather_block(begin_call(number))}
 
 </Response>
 """
@@ -5696,6 +5917,12 @@ async def handle_speech(request: Request, SpeechResult: str = Form(default="")):
             conversation_memory["stage"] = "qualify"
             conversation_memory["catalog_flow"] = True
             _keep_opening_details(user_text)
+            if conversation_memory.get("returning"):
+                conversation_memory["awaiting_name"] = False
+                line = _resume_line()
+                if conversation_memory.get("stage") == "closed":
+                    return Response(content=polite_exit_twiml(line), media_type="application/xml")
+                return Response(content=qualification_twiml(line), media_type="application/xml")
             return Response(
                 content=qualification_twiml(NAME_QUESTION),
                 media_type="application/xml",

@@ -463,9 +463,16 @@ def trace_snapshot() -> dict:
 
 
 def _save_and_score():
+    from local_call.customer_memory import save_card
     from local_call.sales_sheet import record_finished_call
 
     call_log.callback_when = app_v3.conversation_memory.get("callback_when")
+    save_card(
+        app_v3.conversation_memory.get("dialed_number") or "",
+        app_v3.conversation_memory,
+        call_log.turns,
+        call_log.call_id,
+    )
     path = call_log.save(RUNS)
     record = call_log.as_dict()
     record_finished_call(record["call_id"], record["started_at"])

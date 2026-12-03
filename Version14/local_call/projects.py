@@ -361,9 +361,7 @@ def _one_letter_away(word, place):
     return skipped == 1 and index == len(shorter)
 
 
-def _with_place_spellings(text):
-    """A word one letter from one catalog place is written as that place."""
-    low = (text or "").lower()
+def _catalog_places():
     places = []
     seen = set()
     for project in PROJECTS:
@@ -371,22 +369,109 @@ def _with_place_spellings(text):
         if place and place not in seen:
             seen.add(place)
             places.append(place)
+    return places
 
-    def swap(match):
-        word = match.group(0)
-        near = [place for place in places if _one_letter_away(word, place)]
-        if (
-            not near
-            and len(word) >= 8
-            and word.startswith("sar")
-            and "pur" in word
-        ):
-            near = [place for place in places if place == "sarjapur"]
-        if len(near) == 1:
-            return near[0]
-        return word
 
-    return re.sub(r"[a-z]+", swap, low)
+def _pronunciation_key(text):
+    """Consonants only, with c and k counted as the same sound."""
+    letters = re.sub(r"[^a-z]", "", (text or "").lower())
+    return "".join(
+        "k" if letter == "c" else letter
+        for letter in letters
+        if letter not in "aeiouh"
+    )
+
+
+def _key_distance(left, right):
+    """How many consonants must be added, removed, or changed."""
+    previous = list(range(len(right) + 1))
+    for i, a in enumerate(left, 1):
+        current = [i]
+        for j, b in enumerate(right, 1):
+            current.append(min(
+                previous[j] + 1,
+                current[-1] + 1,
+                previous[j - 1] + (a != b),
+            ))
+        previous = current
+    return previous[-1]
+
+
+def _place_by_sound(token, places):
+    """The one catalog place this token sounds like, when every other place is farther."""
+    if len(re.sub(r"[^a-z]", "", token.lower())) < 8:
+        return None
+    spoken = _pronunciation_key(token)
+    if not spoken:
+        return None
+    scored = []
+    for place in places:
+        place_key = _pronunciation_key(place)
+        if place_key:
+            scored.append((_key_distance(spoken, place_key), place))
+    if not scored:
+        return None
+    best = min(dist for dist, _ in scored)
+    if best > 1:
+        return None
+    winners = [place for dist, place in scored if dist == best]
+    if len(winners) != 1:
+        return None
+    return winners[0]
+
+
+def _letter_places(word, places):
+    """Catalog places one letter away, plus the Sarjapur sar…pur spelling."""
+    near = [place for place in places if _one_letter_away(word, place)]
+    if (
+        not near
+        and len(word) >= 8
+        and word.startswith("sar")
+        and "pur" in word
+    ):
+        near = [place for place in places if place == "sarjapur"]
+    return near
+
+
+def _single_place(word, places):
+    """The one catalog place this single word spells or sounds like."""
+    near = _letter_places(word, places)
+    if len(near) == 1:
+        return near[0]
+    if near:
+        return None
+    return _place_by_sound(word, places)
+
+
+def _with_place_spellings(text):
+    """A word one letter from one catalog place, or one that sounds like exactly one, is written as that place."""
+    low = (text or "").lower()
+    places = _catalog_places()
+    parts = re.split(r"([a-z]+)", low)
+    indexes = [i for i, part in enumerate(parts) if re.fullmatch(r"[a-z]+", part or "")]
+    cursor = 0
+    while cursor < len(indexes):
+        here = indexes[cursor]
+        word = parts[here]
+        if cursor + 1 < len(indexes):
+            nxt = indexes[cursor + 1]
+            between = "".join(parts[here + 1:nxt])
+            following = parts[nxt]
+            if between and between.strip() == "":
+                sounded = _place_by_sound(word + between + following, places)
+                word_alone = _single_place(word, places)
+                following_alone = _single_place(following, places)
+                if sounded and not word_alone and not following_alone:
+                    parts[here] = sounded
+                    for index in range(here + 1, nxt + 1):
+                        parts[index] = ""
+                    cursor += 2
+                    continue
+        sounded = _single_place(word, places)
+        if sounded:
+            parts[here] = sounded
+        cursor += 1
+    return "".join(parts)
 
 
 def places_mentioned(text):
