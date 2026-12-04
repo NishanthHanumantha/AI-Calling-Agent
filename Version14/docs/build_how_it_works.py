@@ -7,9 +7,9 @@ Run from the repository root:
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml import OxmlElement
@@ -18,468 +18,10 @@ from docx.shared import Cm, Inches, Pt, RGBColor
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = Path(__file__).resolve().parent
-FIG_DIR = OUT_DIR / "figures"
 DOCX = ROOT / "Version14" / "How_the_AI_Agent_Works_3Dec2026.docx"
+sys.path.insert(0, str(OUT_DIR))
 
-PAPER = (247, 245, 241)
-NAVY = (27, 58, 75)
-TEAL = (31, 111, 120)
-CREAM = (244, 230, 195)
-CREAM_EDGE = (168, 132, 62)
-GREEN = (26, 122, 72)
-ROSE = (176, 84, 102)
-SLATE = (70, 78, 92)
-INK = (32, 36, 40)
-WHITE = (255, 255, 255)
-LINE = (176, 168, 156)
-SOFT = (232, 228, 220)
-
-FONT_PATH = Path(r"C:\Windows\Fonts\calibri.ttf")
-BOLD_PATH = Path(r"C:\Windows\Fonts\calibrib.ttf")
-
-
-def font(size, bold=False):
-    return ImageFont.truetype(str(BOLD_PATH if bold else FONT_PATH), size)
-
-
-class Figure:
-    """A portrait flowchart. Boxes are placed down the page, then the canvas is cropped."""
-
-    def __init__(self, width=1580):
-        self.w = width
-        self.im = Image.new("RGB", (width, 3200), PAPER)
-        self.d = ImageDraw.Draw(self.im)
-        self.y = 28
-        self.body = font(34)
-        self.bold = font(34, True)
-        self.small = font(24)
-        self.small_bold = font(24, True)
-        self.tiny = font(22)
-
-    def wrap(self, text, face, width):
-        lines, cur = [], ""
-        for word in text.split():
-            trial = word if not cur else f"{cur} {word}"
-            if face.getlength(trial) <= width:
-                cur = trial
-            else:
-                if cur:
-                    lines.append(cur)
-                cur = word
-        if cur:
-            lines.append(cur)
-        return lines or [""]
-
-    def _text(self, lines, face, fill, box, line_h):
-        left, top, right, bottom = box
-        height = len(lines) * line_h
-        y = top + (bottom - top - height) / 2
-        for line in lines:
-            width = face.getlength(line)
-            x = left + (right - left - width) / 2
-            self.d.text((x, y), line, font=face, fill=fill)
-            y += line_h
-
-    def gap(self, n=18):
-        self.y += n
-
-    def arrow(self, x, y0, y1, label=""):
-        if y1 < y0 + 8:
-            return
-        self.d.line((x, y0, x, y1 - 12), fill=SLATE, width=3)
-        self.d.polygon(
-            [(x - 8, y1 - 14), (x + 8, y1 - 14), (x, y1)],
-            fill=SLATE,
-        )
-        if label:
-            face = self.small_bold
-            pad = 10
-            tw = face.getlength(label)
-            self.d.rounded_rectangle(
-                (x + 14, (y0 + y1) / 2 - 16, x + 22 + tw + pad, (y0 + y1) / 2 + 16),
-                radius=8,
-                fill=WHITE,
-                outline=LINE,
-            )
-            self.d.text((x + 20, (y0 + y1) / 2 - 14), label, font=face, fill=NAVY)
-
-    def drop_to(self, fork_y, entries, box_top, stem_x=None):
-        """Draw a fork above the boxes. Labels sit in the gap, not on the box text."""
-        stem_x = self.w // 2 if stem_x is None else stem_x
-        rail = fork_y + 14
-        xs = [x for x, _ in entries]
-        self.d.line((stem_x, fork_y, stem_x, rail), fill=SLATE, width=3)
-        self.d.line((min(xs), rail, max(xs), rail), fill=SLATE, width=3)
-        face = self.small_bold
-        for cx, label in entries:
-            self.d.line((cx, rail, cx, box_top - 12), fill=SLATE, width=3)
-            self.d.polygon(
-                [(cx - 8, box_top - 14), (cx + 8, box_top - 14), (cx, box_top - 2)],
-                fill=SLATE,
-            )
-            tw = face.getlength(label)
-            pill_top = rail + 10
-            self.d.rounded_rectangle(
-                (cx - tw / 2 - 10, pill_top, cx + tw / 2 + 10, pill_top + 30),
-                radius=8,
-                fill=WHITE,
-                outline=LINE,
-            )
-            self.d.text((cx - tw / 2, pill_top + 2), label, font=face, fill=NAVY)
-
-    def box(self, x, y, w, h, fill, text, ink=WHITE, outline=None, dashed=False, face=None):
-        face = face or self.body
-        outline = outline or fill
-        shadow = (x + 4, y + 5, x + w + 4, y + h + 5)
-        self.d.rounded_rectangle(shadow, radius=16, fill=SOFT)
-        if dashed:
-            self.d.rounded_rectangle((x, y, x + w, y + h), radius=16, fill=WHITE, outline=PAPER)
-            self._dash_round(x, y, w, h, outline)
-        else:
-            self.d.rounded_rectangle((x, y, x + w, y + h), radius=16, fill=fill, outline=outline, width=2)
-        lines = self.wrap(text, face, w - 36)
-        self._text(lines, face, ink, (x + 12, y + 8, x + w - 12, y + h - 8), 42 if face == self.body or face == self.bold else 30)
-        return y + h
-
-    def _dash_round(self, x, y, w, h, color):
-        """A dashed border, drawn as a rounded rectangle in short strokes."""
-        self.d.rounded_rectangle((x, y, x + w, y + h), radius=16, outline=color, width=3)
-        # Break the outline with paper gaps so the stroke reads as dashed.
-        gap, dash = 10, 16
-        for i in range(0, w, dash + gap):
-            self.d.line((x + i + dash, y, min(x + i + dash + gap, x + w - 16), y), fill=WHITE, width=5)
-            self.d.line((x + i + dash, y + h, min(x + i + dash + gap, x + w - 16), y + h), fill=WHITE, width=5)
-        for i in range(0, h, dash + gap):
-            self.d.line((x, y + i + dash, x, min(y + i + dash + gap, y + h - 16)), fill=WHITE, width=5)
-            self.d.line((x + w, y + i + dash, x + w, min(y + i + dash + gap, y + h - 16)), fill=WHITE, width=5)
-
-    def measure(self, text, width, face=None):
-        face = face or self.body
-        lines = self.wrap(text, face, width - 36)
-        return max(92, 28 + len(lines) * 42)
-
-    def center(self, kind, text, width=1040):
-        styles = {
-            "navy": (NAVY, WHITE, None, False),
-            "teal": (TEAL, WHITE, None, False),
-            "green": (GREEN, WHITE, None, False),
-            "rose": (ROSE, WHITE, None, False),
-            "cream": (CREAM, INK, CREAM_EDGE, False),
-            "slate": (SLATE, WHITE, None, False),
-            "dash": (WHITE, INK, NAVY, True),
-        }
-        fill, ink, outline, dashed = styles[kind]
-        x = (self.w - width) // 2
-        h = self.measure(text, width)
-        bottom = self.box(x, self.y, width, h, fill, text, ink, outline, dashed)
-        cx = self.w // 2
-        top = self.y
-        self.y = bottom
-        return cx, top, bottom
-
-    def legend(self):
-        items = [
-            (NAVY, "Start or close"),
-            (TEAL, "Our script"),
-            (CREAM, "A decision"),
-            (GREEN, "Spoken line"),
-            (ROSE, "Language model"),
-            (SLATE, "A Sarvam service"),
-        ]
-        x = 36
-        y = self.y
-        face = self.tiny
-        for color, label in items:
-            self.d.rounded_rectangle((x, y + 4, x + 22, y + 26), radius=4, fill=color)
-            self.d.text((x + 30, y), label, font=face, fill=INK)
-            x += 30 + face.getlength(label) + 28
-        self.d.rounded_rectangle((x, y + 4, x + 22, y + 26), radius=4, outline=NAVY, width=2)
-        self.d.text((x + 30, y), "Phone path, later", font=face, fill=INK)
-        self.y = y + 44
-        self.d.line((36, self.y, self.w - 36, self.y), fill=LINE, width=2)
-        self.y += 22
-
-    def save(self, path):
-        cropped = self.im.crop((0, 0, self.w, min(self.im.height, self.y + 28)))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        cropped.save(path, "PNG", optimize=True)
-        return path
-
-
-def figure_turn(path):
-    fig = Figure()
-    fig.legend()
-    fig.center("navy", "The customer speaks.")
-    fig.gap(28)
-    left_w, right_w, gutter = 700, 700, 40
-    total = left_w + gutter + right_w
-    x0 = (fig.w - total) // 2
-    y = fig.y
-    left = "The review call uses the browser microphone. No number is dialed."
-    right = "Later, Exotel rings one number and carries the sound. It passes the dialed number through. It does not choose the words."
-    h = max(fig.measure(left, left_w), fig.measure(right, right_w, fig.body))
-    fig.box(x0, y, left_w, h, TEAL, left)
-    fig.box(x0 + left_w + gutter, y, right_w, h, WHITE, right, INK, NAVY, dashed=True)
-    fig.y = y + h
-    merge_y = fig.y + 36
-    fig.arrow(x0 + left_w // 2, y + h, merge_y)
-    fig.arrow(x0 + left_w + gutter + right_w // 2, y + h, merge_y)
-    fig.d.line(
-        (x0 + left_w // 2, merge_y, x0 + left_w + gutter + right_w // 2, merge_y),
-        fill=SLATE,
-        width=3,
-    )
-    fig.y = merge_y
-    fig.arrow(fig.w // 2, fig.y, fig.y + 36)
-    fig.y += 36
-    fig.center(
-        "slate",
-        "Saaras turns the voice into words after 0.45 seconds of speech. The name is transcribed. Any other turn is translated into text.",
-    )
-    fig.gap(16)
-    fig.arrow(fig.w // 2, fig.y, fig.y + 36)
-    fig.y += 36
-    fig.center("cream", "Does the script already have this sentence?")
-    fork = fig.y
-    yes = "Yes. The written line is spoken. The language model is not called."
-    no = "No. Sarvam 105B writes one sentence from the facts it was given."
-    h = max(fig.measure(yes, left_w), fig.measure(no, right_w))
-    y = fork + 96
-    fig.drop_to(fork, [(x0 + left_w // 2, "Yes"), (x0 + left_w + gutter + right_w // 2, "No")], y)
-    fig.box(x0, y, left_w, h, GREEN, yes)
-    fig.box(x0 + left_w + gutter, y, right_w, h, ROSE, no)
-    fig.y = y + h
-    join = fig.y + 40
-    fig.arrow(x0 + left_w // 2, y + h, join)
-    fig.arrow(x0 + left_w + gutter + right_w // 2, y + h, join)
-    fig.d.line((x0 + left_w // 2, join, x0 + left_w + gutter + right_w // 2, join), fill=SLATE, width=3)
-    fig.y = join
-    fig.arrow(fig.w // 2, fig.y, fig.y + 36)
-    fig.y += 36
-    fig.center("cream", "Has the customer named a language other than English?")
-    fork = fig.y
-    en = "English. Bulbul speaks the line. The speaker is Ishita, at an even pace."
-    other = "Named language. Sarvam Translate prepares the line, then Bulbul speaks Hindi, Kannada, Tamil, Telugu, or Malayalam."
-    h = max(fig.measure(en, left_w), fig.measure(other, right_w))
-    y = fork + 96
-    fig.drop_to(fork, [(x0 + left_w // 2, "English"), (x0 + left_w + gutter + right_w // 2, "Other language")], y)
-    fig.box(x0, y, left_w, h, SLATE, en)
-    fig.box(x0 + left_w + gutter, y, right_w, h, SLATE, other)
-    join = y + h + 36
-    fig.arrow(x0 + left_w // 2, y + h, join)
-    fig.arrow(x0 + left_w + gutter + right_w // 2, y + h, join)
-    fig.d.line((x0 + left_w // 2, join, x0 + left_w + gutter + right_w // 2, join), fill=SLATE, width=3)
-    fig.y = join
-    fig.arrow(fig.w // 2, fig.y, fig.y + 32)
-    fig.y += 32
-    note = "If Bulbul returns no audio, Neerja speaks the English line. Neerja is the backup voice."
-    fig.center("dash", note, width=1040)
-    fig.gap(16)
-    fig.arrow(fig.w // 2, fig.y, fig.y + 32)
-    fig.y += 32
-    fig.center("navy", "The customer hears one line, then the next turn begins.")
-    fig.save(path)
-
-
-def figure_script(path):
-    fig = Figure()
-    fig.legend()
-    fig.center(
-        "navy",
-        "A call moves in this order: greeting, name, part of Bengaluru, configuration, purpose, place, one project, questions, then one site visit.",
-    )
-    fig.gap(16)
-    fig.arrow(fig.w // 2, fig.y, fig.y + 32)
-    fig.y += 32
-    face = fig.small_bold
-    rows = [
-        ["Greeting", "Name", "North, East, or South", "Configuration", "Purpose"],
-        ["Place", "One project offer", "Questions", "One site visit"],
-    ]
-    for line in rows:
-        widths = [face.getlength(chip) + 36 for chip in line]
-        span = sum(widths) + 12 * (len(line) - 1)
-        x = (fig.w - span) // 2
-        y = fig.y
-        for chip, width in zip(line, widths):
-            fig.d.rounded_rectangle((x, y, x + width, y + 46), radius=14, fill=TEAL)
-            tw = face.getlength(chip)
-            fig.d.text((x + (width - tw) / 2, y + 8), chip, font=face, fill=WHITE)
-            x += width + 12
-        fig.y = y + 60
-    fig.arrow(fig.w // 2, fig.y, fig.y + 32)
-    fig.y += 32
-    fig.center("cream", "Does the script own this turn?")
-    fork = fig.y
-    left_w, right_w, gutter = 720, 720, 36
-    x0 = (fig.w - (left_w + gutter + right_w)) // 2
-    yes = "Yes. It speaks the written line. The model is not called. It owns the next question, a yes or no to the offer, purpose, price, location, size, the floor plan, and any detail that is not stored."
-    no = "No. It loads the project card from the approved spreadsheet, then the brochure passages for the projects in focus. At most four passages, capped at 2,200 characters. Only then may the model speak."
-    h = max(fig.measure(yes, left_w), fig.measure(no, right_w))
-    y = fork + 96
-    fig.drop_to(fork, [(x0 + left_w // 2, "Yes"), (x0 + left_w + gutter + right_w // 2, "No")], y)
-    fig.box(x0, y, left_w, h, GREEN, yes)
-    fig.box(x0 + left_w + gutter, y, right_w, h, ROSE, no)
-    fig.y = y + h + 28
-    fig.center(
-        "teal",
-        "Three other exits sit beside that choice. A clear no closes the call. A request to wait holds the call. A later call with the same number skips every step already stored.",
-        width=1480,
-    )
-    fig.gap(16)
-    fig.arrow(fig.w // 2, fig.y, fig.y + 32)
-    fig.y += 32
-    fig.center("navy", "The turn ends with one spoken line, and the script keeps its place in the call.")
-    fig.save(path)
-
-
-def figure_model(path):
-    fig = Figure()
-    fig.legend()
-    fig.center("navy", "The script has no written line for this turn.")
-    fig.gap(10)
-    fig.arrow(fig.w // 2, fig.y, fig.y + 26)
-    fig.y += 26
-    fig.center("cream", "Which kind of gap is it?")
-    fork = fig.y
-    left_w, right_w, gutter = 730, 730, 36
-    x0 = (fig.w - (left_w + gutter + right_w)) // 2
-    left_cx = x0 + left_w // 2
-    right_cx = x0 + left_w + gutter + right_w // 2
-    left = "A project question the card does not answer. The model is given the rules, the customer's words, the stage, known preferences, the last question, the project card, and the brochure excerpts."
-    right = "A remark the script does not own. The model is given the customer's words only. It is not given the brochure. The reply may not ask a question, name a price, or name a project that was not selected."
-    h = max(fig.measure(left, left_w), fig.measure(right, right_w))
-    y = fork + 96
-    fig.drop_to(fork, [(left_cx, "Project question"), (right_cx, "Other remark")], y)
-    fig.box(x0, y, left_w, h, TEAL, left)
-    fig.box(x0 + left_w + gutter, y, right_w, h, TEAL, right)
-
-    q = "Amenities only: does the brochure passage support them?"
-    qh = fig.measure(q, left_w)
-    q_top = y + h + 40
-    fig.arrow(left_cx, y + h, q_top)
-    fig.box(x0, q_top, left_w, qh, CREAM, q, INK, CREAM_EDGE)
-
-    stop = "The spoken line is: The amenity details are not confirmed. The model is not called."
-    stop_w = 460
-    sh = fig.measure(stop, stop_w)
-    stop_top = q_top + qh + 78
-    stop_cx = x0 + stop_w // 2
-    support_x = x0 + left_w - 16
-    rail = q_top + qh + 16
-    fig.d.line((left_cx, q_top + qh, left_cx, rail), fill=SLATE, width=3)
-    fig.d.line((stop_cx, rail, support_x, rail), fill=SLATE, width=3)
-    fig.arrow(stop_cx, rail, stop_top, "Not supported")
-    fig.d.line((support_x, rail, support_x, stop_top), fill=SLATE, width=3)
-    face = fig.small_bold
-    label = "Supported"
-    tw = face.getlength(label)
-    fig.d.rounded_rectangle(
-        (support_x - tw / 2 - 10, rail + 8, support_x + tw / 2 + 10, rail + 38),
-        radius=8,
-        fill=WHITE,
-        outline=LINE,
-    )
-    fig.d.text((support_x - tw / 2, rail + 10), label, font=face, fill=NAVY)
-    fig.box(x0, stop_top, stop_w, sh, GREEN, stop)
-
-    model = "Sarvam 105B writes the spoken answer. On a later call, a short note of the previous call is included. The focus is the accepted project. An offer that was not accepted is not the focus."
-    mw = 1480
-    mh = fig.measure(model, mw)
-    model_top = stop_top + sh + 36
-    join_y = model_top - 16
-    fig.d.line((support_x, stop_top, support_x, join_y), fill=SLATE, width=3)
-    fig.d.line((right_cx, y + h, right_cx, join_y), fill=SLATE, width=3)
-    fig.d.line((support_x, join_y, right_cx, join_y), fill=SLATE, width=3)
-    fig.arrow(fig.w // 2, join_y, model_top)
-    mx = (fig.w - mw) // 2
-    fig.box(mx, model_top, mw, mh, ROSE, model)
-    fig.y = model_top + mh
-    fig.gap(14)
-    fig.arrow(fig.w // 2, fig.y, fig.y + 30)
-    fig.y += 30
-    fig.center(
-        "teal",
-        "The script then checks the answer. It drops a sentence that invents a discount, a percent, an amenity, a floor plan, or a size. An empty or unsafe answer becomes a written fallback. If the answer repeats the previous line, the script asks the next question instead.",
-        width=1480,
-    )
-    fig.gap(14)
-    fig.arrow(fig.w // 2, fig.y, fig.y + 30)
-    fig.y += 30
-    fig.center("green", "The customer hears one checked line.")
-    fig.save(path)
-
-
-def figure_project(path):
-    fig = Figure()
-    fig.legend()
-    fig.center(
-        "teal",
-        "The script stores the part of Bengaluru, the place, the bedroom count, and any budget the customer has given. A misspelled catalog place is corrected before the match.",
-        width=1480,
-    )
-    fig.gap(14)
-    fig.arrow(fig.w // 2, fig.y, fig.y + 30)
-    fig.y += 30
-    fig.center("cream", "How many approved projects still fit?")
-    fork = fig.y
-    fig.gap(56)
-    labels = ["More than two", "Two", "One", "None"]
-    texts = [
-        "No place yet. Ask which of those places is closer. Those projects stay pending.",
-        "Say both starting prices, then ask which one, or both.",
-        "Offer that one project, and wait for a yes.",
-        "Mention the nearest project. The sales advisor can look further.",
-    ]
-    n = 4
-    gap = 16
-    bw = (fig.w - 72 - gap * (n - 1)) // n
-    x = 36
-    y = fig.y
-    heights = [fig.measure(t, bw, fig.small) for t in texts]
-    # Use body font measure via small for narrower columns.
-    h = max(heights) + 56
-    centers = []
-    for label, text in zip(labels, texts):
-        fig.d.rounded_rectangle((x + 4, y + 5, x + bw + 4, y + h + 5), radius=16, fill=SOFT)
-        fig.d.rounded_rectangle((x, y + 52, x + bw, y + h), radius=16, fill=TEAL)
-        fig.d.rounded_rectangle((x, y, x + bw, y + 58), radius=12, fill=CREAM, outline=CREAM_EDGE)
-        tw = fig.small_bold.getlength(label)
-        fig.d.text((x + (bw - tw) / 2, y + 14), label, font=fig.small_bold, fill=INK)
-        lines = fig.wrap(text, fig.small, bw - 28)
-        ty = y + 74
-        for line in lines:
-            lw = fig.small.getlength(line)
-            fig.d.text((x + (bw - lw) / 2, ty), line, font=fig.small, fill=WHITE)
-            ty += 30
-        centers.append(x + bw // 2)
-        x += bw + gap
-    fig.d.line((fig.w // 2, fork, fig.w // 2, y), fill=SLATE, width=3)
-    fig.d.line((centers[0], y, centers[-1], y), fill=SLATE, width=3)
-    for cx in centers:
-        fig.d.line((cx, y, cx, y + 8), fill=SLATE, width=3)
-    fig.y = y + h + 28
-    fig.arrow(centers[2], fig.y - 28, fig.y + 8)
-    fig.y += 8
-    fig.center("cream", "Did the customer accept that one project?", width=980)
-    fork = fig.y
-    left_w, right_w, gutter = 730, 730, 36
-    x0 = (fig.w - (left_w + gutter + right_w)) // 2
-    yes = "Yes. This includes “interested to know about it” and “sounds good”. The project becomes active and its brochure opens."
-    no = "Not yet, or they asked a separate question. The project stays pending. A question such as amenities does not count as a yes."
-    h = max(fig.measure(yes, left_w), fig.measure(no, right_w))
-    y = fork + 96
-    fig.drop_to(fork, [(x0 + left_w // 2, "Yes"), (x0 + left_w + gutter + right_w // 2, "Not a yes")], y)
-    fig.box(x0, y, left_w, h, GREEN, yes)
-    fig.box(x0 + left_w + gutter, y, right_w, h, TEAL, no)
-    fig.y = y + h + 24
-    fig.center(
-        "navy",
-        "On a later call, an open project continues, an offer that was only pending is offered again, a deferred visit returns to the visit question, and a booked visit or a clear no is said once.",
-        width=1480,
-    )
-    fig.save(path)
-
+from word_flow import figure_model, figure_project, figure_script, figure_turn
 
 def _set_run_font(run, name="Calibri", size=11, bold=False, italic=False, color=None):
     run.font.name = name
@@ -569,18 +111,28 @@ def add_heading(doc, text, level=1):
     return p
 
 
-def add_figure(doc, path, caption):
+def add_figure(doc, flow, caption):
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.space_before = Pt(6)
+    p.paragraph_format.space_before = Pt(4)
     p.paragraph_format.space_after = Pt(2)
     run = p.add_run()
-    run.add_picture(str(path), width=Inches(6.45))
+    run._r.append(flow.drawing())
     cap = doc.add_paragraph()
     cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    cap.paragraph_format.space_after = Pt(10)
+    cap.paragraph_format.space_after = Pt(8)
     r = cap.add_run(caption)
     _set_run_font(r, size=10, italic=True, color=(70, 78, 92))
+
+
+def page_break(doc):
+    paragraph = doc.add_paragraph()
+    paragraph.paragraph_format.space_before = Pt(0)
+    paragraph.paragraph_format.space_after = Pt(0)
+    run = paragraph.add_run()
+    break_ = OxmlElement("w:br")
+    break_.set(qn("w:type"), "page")
+    run._r.append(break_)
 
 
 def _footer(section):
@@ -608,7 +160,7 @@ def _footer(section):
     run3._r.append(fld_end)
 
 
-def build_doc(figures):
+def build_doc():
     doc = Document()
     section = doc.sections[0]
     section.page_width = Cm(21.0)
@@ -638,7 +190,8 @@ def build_doc(figures):
         "This note explains the agent that calls about SOBHA residential projects in Bengaluru. "
         "The written script chooses every spoken sentence. Sarvam’s language model, sarvam-105b-conversations, "
         "writes a sentence only when the script has no line for that turn. The review today is a browser call. "
-        "A phone line can use the same script later. The slides and the code explanation will be prepared from this note.",
+        "The boxes in the figures are Word shapes: click one to change its words or its colour. "
+        "The slides and the code explanation will be prepared from this note.",
     )
 
     add_heading(doc, "1. What this agent does")
@@ -657,21 +210,25 @@ def build_doc(figures):
         "or fine-tuned model. The script is the product. The model fills a gap.",
     )
 
+    page_break(doc)
     add_heading(doc, "2. How a turn works, without a phone line")
-    add_body(
-        doc,
-        "Each turn is the same path. The customer speaks, the words are recovered, the script answers if it can, "
-        "and one voice speaks the chosen line. Figure 1 shows that path. The review call is the solid path on the left. "
-        "The phone path is the dashed path on the right. Both paths meet at the same script.",
-    )
     add_figure(
         doc,
-        figures["turn"],
-        "Figure 1. One turn. The browser is the review call. Exotel is the later phone path into the same script.",
+        figure_turn(),
+        "Figure 1. The agent starts the call, speaks the greeting, then hears, decides, and speaks. Click any box to edit it.",
     )
+    page_break(doc)
+    add_heading(doc, "3. How the script chooses the sentence")
+    add_figure(
+        doc,
+        figure_script(),
+        "Figure 2. The script speaks first. Facts are fetched only when the script has no line. Click any box to edit it.",
+    )
+    add_heading(doc, "How a turn is spoken", level=2)
     add_body(
         doc,
-        "On the review page the browser records the microphone. A short gate of 0.45 seconds treats that sound as speech. "
+        "Figure 1 is the path that is built today. The agent starts the outbound call and speaks the greeting. "
+        "The customer answers on the microphone. A short gate of 0.45 seconds treats that sound as speech. "
         "Sarvam Saaras, model saaras:v4, recovers the words. While the agent is asking for the name, Saaras transcribes "
         "and the language is set to English (en-IN). On every other turn Saaras uses translate mode. Until the customer "
         "names a language, the language sent with that request is unknown.",
@@ -683,13 +240,6 @@ def build_doc(figures):
         "the line and Bulbul speaks it. An English line is not translated. The voice is Sarvam Bulbul, model "
         "bulbul:v4-flash, speaker ishita_enhi_customer, pace 1.0. If Bulbul returns no audio, Microsoft Edge "
         "Neerja (en-IN-NeerjaNeural) speaks the English line.",
-    )
-    add_body(
-        doc,
-        "Exotel, when it is connected, places the call and opens a live audio socket. It passes the dialed number "
-        "into the same script and the same voice. It does not choose the words. The review page does not dial, and a "
-        "review call has no number, so it always starts as a first call. A phone call can continue a known customer "
-        "because the number is present.",
     )
     add_table(
         doc,
@@ -731,12 +281,6 @@ def build_doc(figures):
                 "Speaks the English line if Bulbul returns no audio.",
                 "It is not the usual voice.",
             ],
-            [
-                "Phone, later",
-                "Exotel",
-                "Rings one number, carries the sound, and passes the dialed number to the same script.",
-                "It does not choose the words. The review page does not dial.",
-            ],
         ],
         [1.25, 1.55, 2.15, 1.7],
     )
@@ -746,7 +290,7 @@ def build_doc(figures):
         "(claude-opus-5-5). It never speaks on the call, so it is not part of Figure 1.",
     )
 
-    add_heading(doc, "3. How the script chooses the sentence")
+    add_heading(doc, "Sentences the script already has", level=2)
     add_body(
         doc,
         "The call has a fixed order. After the greeting, the name question is “Thanks for taking the call. May I have "
@@ -763,11 +307,6 @@ def build_doc(figures):
         "floor plans.” Maintenance, parking, RERA, possession, approval, and the builder are not stored. The line is "
         "“That detail is not confirmed. Our sales advisor can share it.” A short reply the script does not recognise is "
         "asked again. None of these turns call the model.",
-    )
-    add_figure(
-        doc,
-        figures["script"],
-        "Figure 2. The script speaks first. Facts are fetched only when the script has no line.",
     )
     add_body(
         doc,
@@ -798,6 +337,7 @@ def build_doc(figures):
         [3.3, 3.35],
     )
 
+    page_break(doc)
     add_heading(doc, "4. When the language model is called")
     add_body(
         doc,
@@ -809,7 +349,7 @@ def build_doc(figures):
     )
     add_figure(
         doc,
-        figures["model"],
+        figure_model(),
         "Figure 3. The two doors into the language model, and the checks that follow the answer.",
     )
     add_body(
@@ -878,6 +418,7 @@ def build_doc(figures):
         [3.5, 3.15],
     )
 
+    page_break(doc)
     add_heading(doc, "5. How a project is chosen")
     add_body(
         doc,
@@ -888,7 +429,7 @@ def build_doc(figures):
     )
     add_figure(
         doc,
-        figures["project"],
+        figure_project(),
         "Figure 4. Approved projects are filtered by the stored preferences, then one offer is made.",
     )
     add_body(
@@ -931,8 +472,8 @@ def build_doc(figures):
     add_heading(doc, "6. What comes next")
     add_body(
         doc,
-        "The review call remains the browser. The phone path is the Exotel connection in Figure 1, using the same "
-        "script rather than a second agent. A slide deck and a code explanation will be prepared from this document. "
+        "The review call remains the browser. A phone line can be connected later to this same script, rather than "
+        "to a second agent. A slide deck and a code explanation will be prepared from this document. "
         "Offline tests lock the rule that the script speaks first.",
     )
 
@@ -945,21 +486,8 @@ def build_doc(figures):
 
 
 def main():
-    FIG_DIR.mkdir(parents=True, exist_ok=True)
-    figures = {
-        "turn": FIG_DIR / "figure1_one_turn.png",
-        "script": FIG_DIR / "figure2_script.png",
-        "model": FIG_DIR / "figure3_model.png",
-        "project": FIG_DIR / "figure4_project.png",
-    }
-    figure_turn(figures["turn"])
-    figure_script(figures["script"])
-    figure_model(figures["model"])
-    figure_project(figures["project"])
-    path = build_doc(figures)
+    path = build_doc()
     print(path)
-    for name, fig in figures.items():
-        print(name, fig, fig.stat().st_size)
 
 
 if __name__ == "__main__":
