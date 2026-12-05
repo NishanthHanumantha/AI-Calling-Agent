@@ -213,6 +213,24 @@ class Flow:
         self.y = join
         self.down(0.16)
 
+    def across(self, items, pt=11):
+        """items: (kind, text). One horizontal row, with an arrow between boxes."""
+        n = len(items)
+        gap = inches(0.24)
+        col = (self.w - gap * (n - 1)) // n
+        heights = []
+        for kind, text in items:
+            heights.append(self._h(text, col, pt, kind in ("cream", "navy")))
+        height = max(heights)
+        y = self.y
+        for i, (kind, text) in enumerate(items):
+            x = i * (col + gap)
+            self._box(kind, x, y, col, height, text, pt, kind in ("cream", "navy"))
+            if i < n - 1:
+                mid = y + height // 2
+                self.line(x + col, mid, x + col + gap, mid)
+        self.y = y + height
+
     def chips(self, rows):
         face = _font(12, True)
         for row in rows:
@@ -673,5 +691,57 @@ def figure_project():
     flow.full(
         "navy",
         "On a later call, an open project continues, an offer that was only pending is offered again, a deferred visit returns to the visit question, and a booked visit or a clear no is said once.",
+    )
+    return flow
+
+
+def figure_score():
+    """Figure 5. One row: a local call is scored, then the script is revised."""
+    flow = Flow("Figure 5", width=6.7)
+    flow.across(
+        [
+            ("navy", "A person places the review call in the browser."),
+            ("blue", "The transcript and the project facts are saved."),
+            ("slate", "Claude Opus scores the saved call. It does not speak."),
+            ("cream", "The scorecard names one change."),
+            ("navy", "The written script is revised. The model weights are not fine-tuned."),
+        ],
+        pt=10,
+    )
+    return flow
+
+
+def figure_caller():
+    """Figure 6. Four models, then the caller that was kept."""
+    flow = Flow("Figure 6", width=6.7)
+    flow.across(
+        [
+            ("cream", "Sarvam 105B Conversations"),
+            ("cream", "DeepSeek V4.1 Flash"),
+            ("cream", "Claude Sonnet 4.6"),
+            ("cream", "Claude Opus 4.8"),
+        ],
+        pt=11,
+    )
+    flow.down(0.18)
+    flow.full(
+        "navy",
+        "Sarvam speaks. The response was the shortest, and the language-model cost was the lowest.",
+        pt=12,
+        bold=True,
+    )
+    return flow
+
+
+def figure_dashboard():
+    """Figure 7. Counts, then the list, then one call."""
+    flow = Flow("Figure 7", width=6.7)
+    flow.across(
+        [
+            ("navy", "Six counts across the top"),
+            ("cream", "Search the list by name, project, or place"),
+            ("navy", "Open one call"),
+        ],
+        pt=12,
     )
     return flow

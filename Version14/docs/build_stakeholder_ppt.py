@@ -1,4 +1,4 @@
-"""Build the stakeholder PowerPoint from the 4 December report.
+"""Build the stakeholder PowerPoint from the 5 December report.
 
 Run from the repository root:
 
@@ -30,7 +30,7 @@ from pptx_min import (  # noqa: E402
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "Version14" / "Sobha_AICallingAgent_4Dec2026.pptx"
+OUT = ROOT / "Version14" / "Sobha_AICallingAgent_4Dec2026_A4.pptx"
 FONT_PATH = Path(r"C:\Windows\Fonts\calibri.ttf")
 BOLD_PATH = Path(r"C:\Windows\Fonts\calibrib.ttf")
 
@@ -190,6 +190,19 @@ def add_right(slide, x, cy, w=0.22, h=0.13):
     return w
 
 
+def add_vline(slide, cx, y0, y1, thickness=0.035):
+    top, bottom = min(y0, y1), max(y0, y1)
+    shape = slide.shapes.add_shape(
+        MSO_SHAPE.RECTANGLE,
+        Inches(cx - thickness / 2),
+        Inches(top),
+        Inches(thickness),
+        Inches(max(0.04, bottom - top)),
+    )
+    _fill_line(shape, ARROW, None)
+    return thickness
+
+
 def add_bar(slide, x1, x2, y, thickness=0.035):
     left, right = min(x1, x2), max(x1, x2)
     shape = slide.shapes.add_shape(
@@ -229,7 +242,7 @@ def add_footer(slide, number, total):
     body = tf._txBody.find(qn("a:bodyPr"))
     body.set("anchor", "ctr")
     run = tf.paragraphs[0].add_run()
-    run.text = "SOBHA AI Calling Agent   ·   4 December 2026"
+    run.text = "SOBHA AI Calling Agent   ·   5 December 2026"
     _style_run(run, 12, False, WHITE)
     box = slide.shapes.add_textbox(Inches(11.4), Inches(7.20), Inches(1.6), Inches(0.28))
     paragraph = box.text_frame.paragraphs[0]
@@ -342,9 +355,10 @@ def new_deck():
     prs.slide_width = Inches(SLIDE_W)
     prs.slide_height = Inches(SLIDE_H)
     prs.core_properties.title = "Sobha AI calling agent"
-    prs.core_properties.subject = "How the agent works, 4 December 2026"
+    prs.core_properties.subject = "How the agent works, 5 December 2026"
     prs.core_properties.category = "Stakeholder presentation"
     return prs
+
 
 
 def slide_title(prs):
@@ -369,550 +383,365 @@ def slide_title(prs):
     _style_run(run, 22, False, WHITE)
     date = slide.shapes.add_textbox(Inches(0.70), Inches(4.55), Inches(8), Inches(0.40))
     run = date.text_frame.paragraphs[0].add_run()
-    run.text = "4 December 2026"
+    run.text = "5 December 2026"
     _style_run(run, 18, False, NAVY)
     note = slide.shapes.add_textbox(Inches(0.70), Inches(5.15), Inches(11.5), Inches(1.2))
     note.text_frame.word_wrap = True
     run = note.text_frame.paragraphs[0].add_run()
-    run.text = "How one turn works, how the script chooses the sentence, when the language model is called, and how a project is chosen."
-    _style_run(run, 16, False, INK)
+    run.text = "It qualifies a customer, offers one approved project, answers from that project, and can offer one site visit."
+    _style_run(run, 18, False, INK)
     return slide
 
 
-def slide_what(prs):
-    slide = content_slide(prs, "What the agent does")
-    flow = Flow(slide, 14)
-    flow.y = 0.85
-    flow.box(
-        "navy",
-        "The Sobha AI calling agent qualifies a customer, offers one approved project, answers from that project, and can offer one site visit.",
-    )
-    flow.y += 0.22
-    flow.box("cream", "A call moves in this order.", bold=True)
-    flow.y += 0.16
-    flow.chips(
+def _note(slide, text, y):
+    box = slide.shapes.add_textbox(Inches(0.40), Inches(y), Inches(12.5), Inches(0.40))
+    box.text_frame.word_wrap = True
+    paragraph = box.text_frame.paragraphs[0]
+    paragraph.alignment = PP_ALIGN.CENTER
+    run = paragraph.add_run()
+    run.text = text
+    _style_run(run, 15, False, MUTED)
+
+
+def slide_stages(prs):
+    slide = content_slide(prs, "A call has five stages.")
+    flow = Flow(slide, 18)
+    flow.y = 2.55
+    flow.across(
         [
-            ["Greeting", "Name", "Part of Bengaluru", "Configuration", "Purpose"],
-            ["Place", "One project", "Questions", "One site visit"],
-        ]
+            ("step", "Greeting", True, 18),
+            ("step", "Qualification", True, 18),
+            ("step", "Answers", True, 18),
+            ("step", "One visit", True, 18),
+            ("remember", "Close", True, 18),
+        ],
+        height=0.95,
+        gap=0.22,
     )
-    flow.y += 0.10
-    flow.box(
-        "teal",
-        "West is not a part. There is no active project in the west for now. A place can be named at any step. A customer who asks for a plot is not asked the bedroom question.",
+    _note(slide, "A yes asks for the name. The visit is offered once.", 4.00)
+    return slide
+
+
+def slide_greeting(prs):
+    slide = content_slide(prs, "A yes continues. A hold waits. A no closes.")
+    flow = Flow(slide, 16)
+    flow.y = 1.25
+    flow.box("step", "Is now a good time for a quick call?", bold=True, height=0.62)
+    flow.down(0.16)
+    flow.fork(
+        [
+            ("step", "The name is asked", "Yes"),
+            ("decision", "The agent waits", "Hold"),
+            ("remember", "A time is confirmed", "Call back"),
+            ("remember", "The call closes", "No"),
+        ],
+        height=1.05,
+        pt=16,
+    )
+    return slide
+
+
+def _join_some(flow, centers, count, kind, text, height=0.70):
+    top = flow.y
+    rail = top + 0.20
+    for center in centers[:count]:
+        add_vline(flow.slide, center, top, rail)
+    add_bar(flow.slide, centers[0], centers[count - 1], rail - 0.015)
+    middle = (centers[0] + centers[count - 1]) / 2
+    bend = rail + 0.16
+    add_vline(flow.slide, middle, rail, bend)
+    if abs(middle - flow.cx) > 0.08:
+        add_bar(flow.slide, middle, flow.cx, bend - 0.015)
+    add_arrow(flow.slide, flow.cx, bend, 0.16)
+    flow.y = bend + 0.16
+    flow.box(kind, text, bold=True, height=height)
+
+
+def slide_visit(prs):
+    slide = content_slide(prs, "The visit is offered once.")
+    flow = Flow(slide, 15)
+    flow.y = 0.82
+    flow.box("decision", "The visit is offered once.", bold=True, height=0.52)
+    flow.down(0.14)
+    centers = flow.fork(
+        [
+            ("step", "Ask the date and time", "Yes"),
+            ("remember", "No date is asked", "No"),
+            ("decision", "Confirm later. No date.", "Later"),
+            ("step", "Back to the project facts", "A question"),
+        ],
+        height=0.95,
+        pt=14,
+    )
+    _join_some(
+        flow,
+        centers,
+        3,
+        "remember",
+        "The sales advisor follows up. The visit is not booked.",
+        height=0.68,
+    )
+    add_round(
+        slide,
+        0.40,
+        5.85,
+        12.53,
+        0.95,
+        NAVY,
+        NAVY,
+        "Not interested, or needs time, closes the call. No visit is offered.",
+        WHITE,
+        18,
+        True,
+        radius=0.08,
     )
     return slide
 
 
 def slide_turn(prs):
     slide = content_slide(prs, "The script speaks, unless it has no line.")
-    flow = Flow(slide, 14)
-    flow.y = 1.20
-    placed = flow.across(
+    flow = Flow(slide, 16)
+    flow.y = 0.78
+    flow.box("step", "The customer speaks.", bold=True, height=0.48)
+    flow.down(0.12)
+    flow.box("step", "Saaras writes the words.", bold=True, height=0.48)
+    flow.down(0.12)
+    flow.box("decision", "Does the script have this line?", bold=True, height=0.52)
+    flow.down(0.12)
+    centers = flow.fork(
         [
-            ("step", "Customer speaks", False),
-            ("step", "Saaras writes the words", False),
-            ("decision", "Does the script have this line?", True, 16),
+            ("step", "The script speaks.", "Yes"),
+            ("exception", "The model writes one sentence.", "No"),
         ],
-        height=0.74,
+        height=0.78,
+        pt=16,
     )
-    yes_x, box_w, yes_cx = placed[1]
-    _no_x, _no_w, no_cx = placed[2]
-    rail = flow.y + 0.10
-    card_top = flow.y + 0.30
-    card_h = 0.86
-    link = slide.shapes.add_shape(
-        MSO_SHAPE.RECTANGLE, Inches(no_cx - 0.017), Inches(flow.y), Inches(0.034), Inches(rail - flow.y)
-    )
-    _fill_line(link, ARROW, None)
-    add_bar(slide, yes_cx, no_cx, rail)
-    add_arrow(slide, yes_cx, rail, card_top - rail)
-    add_arrow(slide, no_cx, rail, card_top - rail)
-    add_round(
-        slide, yes_x, card_top, box_w, card_h, *ROLE["remember"][:2],
-        "Script speaks. Model is not called.", ROLE["remember"][2], 14, False, "Yes", radius=0.08, nowrap=True,
-    )
-    add_round(
-        slide, placed[2][0], card_top, box_w, card_h, *ROLE["exception"][:2],
-        "Model writes one sentence.", ROLE["exception"][2], 14, False, "No", radius=0.08, nowrap=True,
-    )
-    flow.y = card_top + card_h
-    add_arrow(slide, (yes_cx + no_cx) / 2, flow.y, 0.28)
-    flow.y += 0.34
-    flow.box("decision", "English, or another language?", width=5.80, bold=True, height=0.62, nowrap=True, pt=16)
-    q_bottom = flow.y
-    add_arrow(slide, flow.cx, q_bottom, 0.18)
-    flow.y = q_bottom + 0.12
-    flow.fork(
-        [
-            ("step", "Bulbul speaks. The voice is Ishita.", "English"),
-            ("step", "Translate, then Bulbul.", "Other language"),
-        ],
-        height=0.86,
-        nowrap=True,
-    )
-    add_arrow(slide, flow.cx, flow.y, 0.22)
-    flow.y += 0.22
-    flow.box("remember", "The customer hears one line.", bold=True, height=0.62, nowrap=True, width=7.40)
+    _join_some(flow, centers, 2, "remember", "Bulbul speaks. Neerja speaks only when Bulbul returns no audio.", height=0.62)
+    _note(slide, "The greeting waits 0.45 seconds of speech. An ordinary turn waits 0.25 seconds.", 6.55)
     return slide, flow.y
 
 
-def _table(slide, left, top, width, height, rows, header, body_size=13):
-    table_shape = slide.shapes.add_table(len(rows), len(rows[0]), Inches(left), Inches(top), Inches(width), Inches(height))
-    table = table_shape.table
-    for r, row in enumerate(rows):
-        for c, value in enumerate(row):
-            cell = table.cell(r, c)
-            cell.text = ""
-            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-            cell.text_frame.word_wrap = True
-            cell.text_frame.margin_left = Inches(0.08)
-            cell.text_frame.margin_right = Inches(0.08)
-            paragraph = cell.text_frame.paragraphs[0]
-            paragraph.alignment = PP_ALIGN.LEFT
-            run = paragraph.add_run()
-            run.text = value
-            if r == 0:
-                _style_run(run, 13, True, WHITE)
-                cell.fill.solid()
-                cell.fill.fore_color.rgb = rgb(NAVY)
-            else:
-                _style_run(run, body_size, c == 0 and header, INK)
-                cell.fill.solid()
-                cell.fill.fore_color.rgb = rgb(WHITE if r % 2 else PALE)
-    return table
-
-
-def slide_spoken(prs):
-    slide = content_slide(prs, "How a turn is spoken")
-    box = slide.shapes.add_textbox(Inches(0.40), Inches(0.72), Inches(12.5), Inches(0.85))
-    box.text_frame.word_wrap = True
-    run = box.text_frame.paragraphs[0].add_run()
-    run.text = (
-        "A gate of 0.45 seconds treats the sound as speech. While the agent is asking for the name, "
-        "Saaras transcribes and the language is English (en-IN). On every other turn Saaras uses translate mode. "
-        "Until the customer names a language, the language sent with that request is unknown."
-    )
-    _style_run(run, 14, False, INK)
-    _table(
-        slide,
-        0.40,
-        1.65,
-        12.5,
-        3.55,
-        [
-            ["Service", "Provider", "What it does"],
-            ["Speech to text", "Sarvam Saaras v4", "Turns the customer’s voice into words after 0.45 seconds of speech."],
-            ["Voice", "Sarvam Bulbul v4-flash, speaker Ishita", "Speaks the line at an even pace (1.0)."],
-            ["The script", "Our Python script", "Speaks the prepared sentence whenever it has one."],
-            ["Language model", "Sarvam sarvam-105b-conversations", "Writes one sentence only when the script has no line."],
-            ["Translation", "Sarvam Translate v1", "Prepares Hindi, Kannada, Tamil, Telugu, or Malayalam. English is not translated."],
-        ],
-        header=True,
-        body_size=13,
-    )
-    note = slide.shapes.add_textbox(Inches(0.40), Inches(5.35), Inches(12.5), Inches(1.55))
-    note.text_frame.word_wrap = True
-    paragraph = note.text_frame.paragraphs[0]
-    run = paragraph.add_run()
-    run.text = "If Bulbul returns no audio, Microsoft Edge Neerja (en-IN-NeerjaNeural) speaks the English line."
-    _style_run(run, 14, False, INK)
-    paragraph = note.text_frame.add_paragraph()
-    run = paragraph.add_run()
-    run.text = "After the call, Claude Opus (claude-opus-5-5) may score the saved conversation. It never speaks on the call."
-    _style_run(run, 14, False, INK)
-    return slide
-
-
-def slide_script(prs):
-    slide = content_slide(prs, "The script keeps its place in the call.")
-    flow = Flow(slide, 14)
-    flow.y = 1.15
-    lead = slide.shapes.add_textbox(Inches(flow.left), Inches(flow.y), Inches(flow.w), Inches(0.32))
-    lead.text_frame.paragraphs[0].alignment = PP_ALIGN.CENTER
-    run = lead.text_frame.paragraphs[0].add_run()
-    run.text = "The call moves in this order."
-    _style_run(run, 14, False, MUTED)
-    flow.y += 0.40
-    flow.chips(
-        [["Greeting", "Name", "Part of Bengaluru", "Configuration", "Purpose / Place", "Project offer", "Questions", "Site visit"]],
-        kind="step",
-        radius=0.10,
-    )
-    flow.y += 0.32
-    flow.box("decision", "Does the script own this turn?", width=6.60, bold=True, height=0.62, nowrap=True, pt=16)
-    q_bottom = flow.y
-    add_arrow(slide, flow.cx, q_bottom, 0.18)
-    flow.y = q_bottom + 0.12
-    flow.fork(
-        [
-            ("remember", "The script speaks the written line.", "Yes"),
-            ("exception", "The model answers from the project card.", "No"),
-        ],
-        height=0.92,
-        nowrap=True,
-    )
-    flow.y += 0.42
-    notes = (
-        "A clear no closes the call.",
-        "A request to wait holds it.",
-        "A later call skips what is stored.",
-    )
-    gap = 0.18
-    note_w = (flow.w - gap * 2) / 3
-    note_h = 0.68
-    for i, text in enumerate(notes):
-        add_round(
-            slide, flow.left + i * (note_w + gap), flow.y, note_w, note_h,
-            *ROLE["step"][:2], text, ROLE["step"][2], 14, False, radius=0.08, nowrap=True,
-        )
-    return slide, flow.y + note_h
-
-
 def slide_sentences(prs):
-    slide = content_slide(prs, "Sentences the script already has")
-    intro = slide.shapes.add_textbox(Inches(0.40), Inches(0.70), Inches(12.5), Inches(0.55))
-    intro.text_frame.word_wrap = True
-    run = intro.text_frame.paragraphs[0].add_run()
-    run.text = "After the greeting, these questions are written. A place can be given at any of these steps. None of these turns call the model."
-    _style_run(run, 14, False, INK)
-    quotes = [
-        ("Name", "Thanks for taking the call. May I have your name, please?"),
-        ("Part of Bengaluru", "Which part of Bengaluru are you considering — North, East, or South?"),
-        ("Configuration", "May I know which configuration you are interested in?"),
-        ("Purpose", "Are you looking at this for your own use, or as an investment?"),
+    slide = content_slide(prs, "These questions are already written.")
+    _note(slide, "None of these turns call the model.", 0.78)
+    cards = [
+        "Name",
+        "Part of Bengaluru",
+        "Configuration",
+        "Purpose",
+        "Place",
+        "One visit question",
     ]
-    card_w, card_h, gap = 6.15, 0.78, 0.16
-    for i, (label, line) in enumerate(quotes):
-        col, row = i % 2, i // 2
-        x = 0.40 + col * (card_w + gap)
-        y = 1.32 + row * (card_h + 0.10)
-        add_round(slide, x, y, card_w, card_h, PALE, "4F81BD", line, NAVY, 14, False, label, radius=0.08)
-    _table(
-        slide,
-        0.40,
-        3.15,
-        12.5,
-        3.85,
-        [
-            ["The situation", "What is spoken"],
-            ["The script already has the sentence", "That sentence. The model is not called."],
-            ["The customer asks for a floor plan", "The stored size, then the sales advisor can share the floor plans."],
-            ["Maintenance, parking, RERA, possession, approval, or the builder", "“That detail is not confirmed. Our sales advisor can share it.”"],
-            ["Amenities the brochure passage does not support", "“The amenity details are not confirmed.”"],
-            ["A clear no", "The call closes."],
-            ["A request to wait", "The agent waits."],
-            ["A short reply that was not understood", "The same question again."],
-        ],
-        header=True,
-        body_size=12,
-    )
+    width, height, gap_x, gap_y = 3.95, 1.55, 0.22, 0.22
+    origin_x, origin_y = 0.55, 1.55
+    for index, label in enumerate(cards):
+        column, row = index % 3, index // 3
+        add_round(
+            slide,
+            origin_x + column * (width + gap_x),
+            origin_y + row * (height + gap_y),
+            width,
+            height,
+            WHITE,
+            NAVY,
+            label,
+            NAVY,
+            20,
+            True,
+            radius=0.08,
+        )
     return slide
 
 
 def slide_model(prs):
-    slide = content_slide(prs, "The model speaks only after the script checks the line.")
-    left = CONTENT_LEFT
-    width = CONTENT_RIGHT - CONTENT_LEFT
-    gap = 0.28
-    col = (width - gap) / 2
-    right = left + col + gap
-    y = 1.05
-    door_h = 0.68
-    add_round(slide, left, y, col, door_h, *ROLE["step"][:2], "Project question", ROLE["step"][2], 16, True, radius=0.08, nowrap=True)
-    add_round(slide, right, y, col, door_h, *ROLE["step"][:2], "Other remark. No brochure.", ROLE["step"][2], 16, True, radius=0.08, nowrap=True)
-    left_cx = left + col / 2
-    right_cx = right + col / 2
-    add_arrow(slide, left_cx, y + door_h, 0.20)
-    q_y = y + door_h + 0.20
-    q_h = 0.58
-    add_round(slide, left, q_y, col, q_h, *ROLE["decision"][:2], "Amenities in the brochure?", ROLE["decision"][2], 16, True, radius=0.08, nowrap=True)
-    stop_w = col * 0.72
-    stop_h = 0.82
-    rail_y = q_y + q_h + 0.08
-    stop_y = rail_y + 0.22
-    stop_cx = left + stop_w / 2
-    add_bar(slide, stop_cx, right_cx, rail_y)
-    add_arrow(slide, stop_cx, rail_y, stop_y - rail_y)
-    add_round(
-        slide, left, stop_y, stop_w, stop_h, *ROLE["remember"][:2],
-        "The written line is spoken.", ROLE["remember"][2], 14, False, "Not supported", radius=0.08, nowrap=True,
-    )
-    model_h = 0.64
-    model_y = stop_y + stop_h + 0.34
-    shaft = slide.shapes.add_shape(
-        MSO_SHAPE.RECTANGLE,
-        Inches(right_cx - 0.017),
-        Inches(y + door_h),
-        Inches(0.034),
-        Inches(model_y - (y + door_h)),
-    )
-    _fill_line(shaft, ARROW, None)
-    label = slide.shapes.add_textbox(Inches(right_cx - 1.70), Inches(rail_y - 0.30), Inches(1.50), Inches(0.28))
-    label.text_frame.paragraphs[0].alignment = PP_ALIGN.RIGHT
-    run = label.text_frame.paragraphs[0].add_run()
-    run.text = "Supported"
-    _style_run(run, 13, True, NAVY)
-    add_round(
-        slide, left, model_y, width, model_h, *ROLE["exception"][:2],
-        "Model writes one sentence.", ROLE["exception"][2], 16, True, radius=0.08, nowrap=True,
-    )
-    add_arrow(slide, left + width / 2, model_y + model_h, 0.18)
-    check_y = model_y + model_h + 0.18
-    add_round(
-        slide, left, check_y, width, model_h, *ROLE["remember"][:2],
-        "Script checks it. One line is spoken.", ROLE["remember"][2], 16, True, radius=0.08, nowrap=True,
-    )
-    return slide, check_y + model_h
-
-
-def slide_guardrails(prs):
-    slide = content_slide(prs, "Guardrails")
-    intro = slide.shapes.add_textbox(Inches(0.40), Inches(0.68), Inches(12.5), Inches(0.40))
-    run = intro.text_frame.paragraphs[0].add_run()
-    run.text = "The script reads the model’s answer before it is spoken."
-    _style_run(run, 15, False, INK)
-    _table(
-        slide,
-        0.40,
-        1.15,
-        12.5,
-        5.75,
-        [
-            ["Guardrail", "What it prevents"],
-            [
-                "Answer only the point asked, from the card and the brochure.",
-                "A tour of facts the customer did not ask for.",
-            ],
-            [
-                "If the fact is not in the supplied information, say it is not confirmed. Do not invent discounts, offers, cashback, free parking, free registration, special prices, appreciation, or a comparison with another builder.",
-                "A guessed date, price, or a commercial claim that is not in the approved material.",
-            ],
-            [
-                "Drop an amenity, a floor plan, or a size that is not in the supplied facts. Speak a percent only when that percent is written there.",
-                "A facility, a square footage, or a rate the brochure does not state.",
-            ],
-            [
-                "The agent cannot book a site visit, and must not say that a visit is booked.",
-                "A false confirmation.",
-            ],
-            [
-                "Reply with only the words to be spoken. Do not mention brochures, documents, or AI.",
-                "A written note, a list, or a remark about the system.",
-            ],
-            [
-                "A remark outside the script is not given the brochure, and may not ask a question, name a price, or name an unselected project. An empty or unsafe reply is replaced by a written line. A repeated line gives way to the next question.",
-                "The model steering the call, or the same sentence twice.",
-            ],
-        ],
-        header=True,
-        body_size=13,
-    )
+    slide = content_slide(prs, "The model answers only when the script has no line.")
+    flow = Flow(slide, 15)
+    flow.y = 0.95
+    doors = [
+        "A project question the card does not answer",
+        "A remark the script does not recognise",
+    ]
+    for index, label in enumerate(doors):
+        add_round(
+            slide,
+            0.40 + index * 6.40,
+            flow.y,
+            6.15,
+            1.20,
+            PALE,
+            NAVY,
+            label,
+            NAVY,
+            18,
+            True,
+            radius=0.08,
+        )
+    checks = [
+        ("One question", "The reply does not ask two questions."),
+        ("No invented price", "A discount or a price that was not supplied is not spoken."),
+        ("Amenities", "A facility is spoken only when the brochure states it."),
+    ]
+    width = 4.05
+    gap = 0.18
+    for index, (title, body) in enumerate(checks):
+        add_round(
+            slide,
+            0.40 + index * (width + gap),
+            2.55,
+            width,
+            2.35,
+            WHITE,
+            NAVY,
+            body,
+            INK,
+            16,
+            False,
+            title,
+            radius=0.08,
+        )
+    _note(slide, "The written script is revised. The model weights are not fine-tuned.", 5.85)
     return slide
 
 
 def slide_project(prs):
-    slide = content_slide(prs, "One accepted project becomes the call.")
-    flow = Flow(slide, 14)
-    flow.y = 1.20
-    items = [
-        ("More than two", "Ask which place they prefer."),
-        ("Two", "Say both prices. Ask which, or both."),
-        ("One", "Offer that project. Wait for a yes."),
-        ("None", "Mention the nearest project."),
-    ]
-    gap = 0.18
-    col = (flow.w - gap * 3) / 4
-    card_h = 1.42
-    for i, (title, body) in enumerate(items):
-        add_round(
-            slide, flow.left + i * (col + gap), flow.y, col, card_h,
-            *ROLE["step"][:2], body, ROLE["step"][2], 14, False, title, label_pt=16, radius=0.08, nowrap=True,
-        )
-    flow.y += card_h + 0.12
-    add_arrow(slide, flow.cx, flow.y, 0.22)
-    flow.y += 0.22
-    flow.box("decision", "Did the customer accept one?", width=6.40, bold=True, height=0.62, nowrap=True, pt=16)
-    q_bottom = flow.y
-    add_arrow(slide, flow.cx, q_bottom, 0.18)
-    flow.y = q_bottom + 0.12
-    flow.fork(
+    slide = content_slide(prs, "One approved project is offered.")
+    flow = Flow(slide, 16)
+    flow.y = 1.15
+    flow.across(
         [
-            ("remember", "The project becomes active and its brochure opens.", "Yes"),
-            ("step", "It stays pending.", "Not a yes"),
+            ("step", "Part", True, 18),
+            ("step", "Configuration", True, 16),
+            ("step", "Purpose", True, 18),
+            ("step", "Place", True, 18),
         ],
-        height=0.90,
-        nowrap=True,
+        height=0.85,
+        gap=0.20,
     )
-    flow.y += 0.36
-    note = slide.shapes.add_textbox(Inches(flow.left), Inches(flow.y), Inches(flow.w), Inches(0.36))
-    note.text_frame.paragraphs[0].alignment = PP_ALIGN.CENTER
-    run = note.text_frame.paragraphs[0].add_run()
-    run.text = "A later call continues an accepted project and offers a pending one again."
-    _style_run(run, 14, False, MUTED)
-    return slide, flow.y + 0.36
+    flow.y += 0.28
+    flow.down(0.20)
+    flow.box("remember", "One project from the approved list.", bold=True, height=0.70)
+    notes = [
+        ("West is not a part", "There is no West Bengaluru project."),
+        ("A plot skips bedrooms", "The configuration question is not asked."),
+    ]
+    for index, (title, body) in enumerate(notes):
+        add_round(
+            slide,
+            0.40 + index * 6.40,
+            4.55,
+            6.15,
+            1.55,
+            WHITE,
+            "4F81BD",
+            body,
+            INK,
+            18,
+            False,
+            title,
+            radius=0.08,
+        )
+    return slide, flow.y
 
 
 def slide_memory(prs):
-    slide = content_slide(prs, "What the next call remembers")
-    intro = slide.shapes.add_textbox(Inches(0.40), Inches(0.68), Inches(12.5), Inches(0.48))
-    intro.text_frame.word_wrap = True
-    run = intro.text_frame.paragraphs[0].add_run()
-    run.text = "A later call loads the saved card before the greeting and skips every step already stored. A yes includes “interested to know about it” and “sounds good.”"
-    _style_run(run, 14, False, INK)
-    _table(
-        slide,
-        0.40,
-        1.25,
-        12.5,
-        5.70,
+    slide = content_slide(prs, "The next call continues from what was saved.")
+    rows = [
+        ("Name and preferences", "They are not asked again."),
+        ("The project", "The call continues with that project."),
+        ("A clear yes", "The visit is already noted."),
+        ("A clear no", "The earlier no stands."),
+        ("Will check and confirm later", "The visit question is offered again."),
+    ]
+    for index, (title, body) in enumerate(rows):
+        y = 0.85 + index * 1.15
+        add_round(slide, 0.40, y, 4.30, 0.98, NAVY, NAVY, title, WHITE, 16, True, radius=0.08)
+        add_round(slide, 4.85, y, 8.05, 0.98, WHITE, LINE, body, INK, 18, False, radius=0.08)
+    return slide
+
+
+def slide_dashboard(prs):
+    slide = content_slide(prs, "Six counts, then one call.")
+    counts = ["Dialled", "Connected", "Spoke", "Visit yes", "Visit no", "Needs time"]
+    width = 1.95
+    gap = 0.12
+    for index, label in enumerate(counts):
+        add_round(
+            slide,
+            0.40 + index * (width + gap),
+            1.05,
+            width,
+            1.15,
+            NAVY,
+            NAVY,
+            label,
+            WHITE,
+            15,
+            True,
+            radius=0.08,
+        )
+    flow = Flow(slide, 16)
+    flow.y = 2.85
+    flow.across(
         [
-            ["What is remembered", "How the next call uses it"],
-            ["Name", "The agent does not ask for the name again."],
-            ["Part of Bengaluru: North, East, or South", "The search stays in that part."],
-            ["Place", "The search stays at that place."],
-            ["Bedrooms and configuration, such as 3 BHK", "Homes that do not fit are left out."],
-            ["Purpose: own use, stored as live, or investment", "It is kept, and it is not asked again."],
-            ["Active projects", "The call continues with that project."],
-            ["Pending projects", "A project that was only offered is offered again."],
-            ["Visit: Clear yes, Clear no, or Will check and confirm later", "A booked visit or a clear no is said once. A deferred visit returns to the visit question."],
-            ["Callback time", "The agent can refer to when the customer asked to be called."],
+            ("step", "Six counts", True, 18),
+            ("decision", "Search the list", True, 18),
+            ("remember", "Open one call", True, 18),
         ],
-        header=True,
-        body_size=13,
+        height=0.95,
+        gap=0.28,
     )
-    return slide
-
-
-def slide_not_trained(prs):
-    slide = content_slide(prs, "This is not a trained model")
-    add_round(
-        slide,
-        0.40,
-        0.85,
-        12.53,
-        1.15,
-        NAVY,
-        NAVY,
-        "The work so far has improved the application. The model weights were not fine-tuned.",
-        WHITE,
-        20,
-        True,
-        radius=0.06,
-    )
-    cards = [
-        ("Written script", "The Python script chooses every prepared sentence. The language model is called only when that sentence does not exist."),
-        ("Conversation state", "The call keeps its place: name, part of the city, purpose, the project, and the visit."),
-        ("Speech settings", "Saaras, Bulbul with Ishita, and translation were set for this call. The language model was not retrained."),
-        ("Review pages", "The browser call and the call list are how the agent is reviewed today."),
-    ]
-    w, h, gap = 6.15, 1.70, 0.18
-    for i, (title, body) in enumerate(cards):
-        col, row = i % 2, i // 2
-        x = 0.40 + col * (w + gap)
-        y = 2.25 + row * (h + 0.16)
-        add_round(slide, x, y, w, h, WHITE, "4F81BD", body, INK, 15, False, title, radius=0.08)
-    return slide
-
-
-def slide_september(prs):
-    slide = content_slide(prs, "What September measured")
-    intro = slide.shapes.add_textbox(Inches(0.40), Inches(0.72), Inches(12.5), Inches(0.55))
-    intro.text_frame.word_wrap = True
-    run = intro.text_frame.paragraphs[0].add_run()
-    run.text = "The last controlled model comparison was 23 September 2026. These figures are not a score of the current written script."
-    _style_run(run, 16, False, INK)
-    metrics = [
-        ("15", "Unique model-evaluation runs"),
-        ("131", "Customer turns"),
-        ("520", "Model-turn evaluations"),
-        ("149", "Software tests, kept separate"),
-    ]
-    w, gap = 2.95, 0.16
-    for i, (number, label) in enumerate(metrics):
-        x = 0.40 + i * (w + gap)
-        add_round(slide, x, 1.50, w, 2.15, NAVY, NAVY, label, WHITE, 14, False, number, label_pt=36, radius=0.08)
-    add_round(
-        slide,
-        0.40,
-        3.90,
-        12.53,
-        1.35,
-        PALE,
-        "4F81BD",
-        "Of the 520 evaluations, 412 were labelled and 108 were unlabelled. The English benchmark compared four models on the same customer sequence. All four were grounded in that September test only.",
-        NAVY,
-        16,
-        False,
-        radius=0.08,
-    )
-    add_round(
-        slide,
-        0.40,
-        5.45,
-        12.53,
-        1.40,
-        WHITE,
-        LINE,
-        "The same comparison is not a measurement of the script that speaks first today. Do not read these counts as the result of the current agent.",
-        INK,
-        16,
-        True,
-        radius=0.08,
-    )
+    _note(slide, "A name-only call stays off the list. The price shown is Sarvam only.", 4.40)
     return slide
 
 
 def slide_next(prs):
-    slide = content_slide(prs, "What comes next")
+    slide = content_slide(prs, "The review call stays in the browser.")
     cards = [
-        ("The review call", "The review call remains the browser. The customer answers on the microphone."),
-        ("A phone line, later", "A phone line can be connected later to this same script, rather than to a second agent."),
-        ("Tests", "Offline tests lock the rule that the script speaks first."),
+        ("The review call", "The customer answers on the microphone. This is the call that is reviewed today."),
+        ("A phone line, later", "A phone line can use this same script. It is not a second agent."),
     ]
-    w = 3.95
-    gap = 0.18
-    for i, (title, body) in enumerate(cards):
-        x = 0.40 + i * (w + gap)
-        add_round(slide, x, 1.70, w, 3.60, WHITE, "4F81BD", body, INK, 18, False, title, radius=0.08)
+    for index, (title, body) in enumerate(cards):
+        add_round(
+            slide,
+            0.40 + index * 6.40,
+            1.70,
+            6.15,
+            3.80,
+            WHITE,
+            "4F81BD",
+            body,
+            INK,
+            20,
+            False,
+            title,
+            radius=0.08,
+        )
     return slide
 
 
 def build():
     prs = new_deck()
-    slides = [
-        slide_title(prs),
-        slide_what(prs),
+    builders = [
+        slide_title,
+        slide_stages,
+        slide_greeting,
+        slide_visit,
+        slide_turn,
+        slide_sentences,
+        slide_model,
+        slide_project,
+        slide_memory,
+        slide_dashboard,
+        slide_next,
     ]
-    turn, turn_bottom = slide_turn(prs)
-    slides.append(turn)
-    slides.append(slide_spoken(prs))
-    script, script_bottom = slide_script(prs)
-    slides.append(script)
-    slides.append(slide_sentences(prs))
-    model, model_bottom = slide_model(prs)
-    slides.append(model)
-    slides.append(slide_guardrails(prs))
-    project, project_bottom = slide_project(prs)
-    slides.append(project)
-    slides.append(slide_memory(prs))
-    slides.append(slide_not_trained(prs))
-    slides.append(slide_september(prs))
-    slides.append(slide_next(prs))
+    for make in builders:
+        make(prs)
     total = len(prs.slides)
     for number, slide in enumerate(prs.slides, start=1):
-        if number == 1:
-            add_footer(slide, number, total)
-            continue
         add_footer(slide, number, total)
     prs.save(OUT)
     print(OUT)
     print(f"slides {total}")
-    print(f"figure bottoms  turn {turn_bottom:.2f}  script {script_bottom:.2f}  model {model_bottom:.2f}  project {project_bottom:.2f}")
-    limit = 7.12
-    for name, bottom in (("turn", turn_bottom), ("script", script_bottom), ("model", model_bottom), ("project", project_bottom)):
-        if bottom > limit:
-            print(f"OVERFLOW {name} {bottom:.2f}")
 
 
 if __name__ == "__main__":
