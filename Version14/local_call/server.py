@@ -158,6 +158,11 @@ class Turn(BaseModel):
     position: int | None = None
 
 
+class StartCall(BaseModel):
+    """An optional number for a memory example. The review page sends none."""
+    number: str = ""
+
+
 def spoken_reply(xml):
     import re
 
@@ -225,6 +230,12 @@ def page():
     return FileResponse(PAGE, headers={"Cache-Control": "no-store"})
 
 
+@local_app.get("/memory")
+def memory_page():
+    """Local examples only. The review page at / does not link here."""
+    return FileResponse(PAGE.with_name("memory.html"), headers={"Cache-Control": "no-store"})
+
+
 @local_app.get("/calls")
 def calls_page():
     return FileResponse(PAGE.with_name("calls.html"), headers={"Cache-Control": "no-store"})
@@ -268,12 +279,14 @@ def saved_call(call_id: str):
 
 
 @local_app.post("/local/start")
-async def start_call():
+async def start_call(start: StartCall = StartCall()):
+    """Start a call. No number is the review greeting. A number loads that card."""
     if call_log.turns and not call_log.saved:
         _save_and_score()
     call_log.begin()
     started = time.perf_counter()
-    payload = payload_from(await app_v3.voice())
+    number = (start.number or "").strip()
+    payload = payload_from(await app_v3.voice(number))
     decision_ms = int((time.perf_counter() - started) * 1000)
     call_log.add_reply(
         payload["reply"],

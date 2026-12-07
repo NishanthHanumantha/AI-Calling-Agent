@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Memory examples</title>
+  <style>
+    body { font-family: Calibri, sans-serif; margin: 2rem auto; color: #1f2a33; max-width: 46rem; line-height: 1.4; }
+    h1 { margin-bottom: 0.2rem; }
+    .panel { background: #f7f5f1; padding: 1rem 1.2rem; margin: 1rem 0; }
+    .panel h2 { font-size: 1.05rem; margin: 0.8rem 0 0.3rem; }
+    .panel h2:first-child { margin-top: 0; }
+    button { margin: 0.35rem 0.45rem 0.35rem 0; padding: 0.45rem 0.75rem; }
+    #note { min-height: 1.2rem; }
+    #log { white-space: pre-wrap; background: #fff; border: 1px solid #d9d3c8; padding: 1rem; min-height: 8rem; }
+    #status { font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>Memory examples</h1>
+  <p>This page is separate from the review call. You speak as Purnachandra. The review page does not send a phone number.</p>
+  <section class="panel">
+    <h2>Collected on the first call</h2>
+    <p>Purnachandra. English. South. Banashankari. SOBHA Valley View. Own use. 3 BHK.</p>
+    <h2>Where the first call stopped</h2>
+    <p>The visit was not discussed.</p>
+    <h2>How the second call proceeds</h2>
+    <p>The greeting uses that name, project, and place. It does not ask for the name, the part, the place, the configuration, or the purpose again. The log below is the continuation.</p>
+  </section>
+  <p>
+    <button type="button" data-number="9000000101" data-note="No visit was saved. A yes continues with SOBHA Valley View.">No visit saved</button>
+    <button type="button" data-number="9000000102" data-note="A clear yes was saved. A yes closes, because the visit is already noted.">Visit already agreed</button>
+    <button type="button" data-number="9000000103" data-note="Will check later was saved. A yes offers the visit again.">Will check later</button>
+    <button type="button" id="end">End and save</button>
+  </p>
+  <p id="note"></p>
+  <p id="status">Choose an example, then speak when the agent finishes.</p>
+  <div id="log"></div>
+  <script>
+    const log = document.getElementById("log");
+    const status = document.getElementById("status");
+    const note = document.getElementById("note");
+    let active = false;
+    let capture = null;
+    let listening = false;
+
+    function line(text) {
+      log.textContent += text + "\n";
+    }
+
+    async function post(url, body) {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {})
+      });
+      if (!response.ok) throw new Error("The local call server did not answer.");
+      return response.json();
+    }
+
+    function playBlob(blob) {
+      return new Promise((resolve) => {
+        const audio = new Audio(URL.createObjectURL(blob));
+        audio.onended = () => resolve();
+        audio.onerror = () => resolve();
+        audio.play().catch(() => resolve());
+      });
+    }
+
+    async function speak(text) {
+      const spoken = await post("/local/clauses", { text });
+      const clauses = spoken.clauses || [text];
+      const positions = spoken.positions || [];
+      for (let index = 0; index < clauses.length; index += 1) {
+        const response = await fetch("/local/speak", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: clauses[index],
+            opening: index === 0,
+            position: positions[index]
+          })
+        });
+        if (!response.ok) throw new Error("The voice did not speak.");
+        await playBlob(await response.blob());
+      }
+    }
+
+    function encodeWav(samples, sampleRate) {
+      const buffer = new ArrayBuffer(44 + samples.length * 2);
+      const view = new DataView(buffer);
+      const write = (offset, text) => {
+        for (let index = 0; index < text.length; index += 1) view.setUint8(offset + index, text.charCodeAt(index));
+      };
+      write(0, "RIFF");
+      view.setUint32(4, 36 + samples.length * 2, true);
+      write(8, "WAVE");
+      write(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      write(36, "data");
+      view.setUint32(40, samples.length * 2, true);
+      let offset = 44;
+      for (let index = 0; index < samples.length; index += 1, offset += 2) {
+        const sample = Math.max(-1, Math.min(1, samples[index]));
+        view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      }
+      return new Blob([buffer], { type: "audio/wav" });
+    }
+
+    function downsample(samples, fromRate) {
+      const toRate = 16000;
+      if (fromRate === toRate) return samples;
+      const ratio = fromRate / toRate;
+      const length = Math.floor(samples.length / ratio);
+      const result = new Float32Array(length);
+      for (let index = 0; index < length; index += 1) result[index] = samples[Math.floor(index * ratio)];
+      return result;
+    }
+
+    function stopMic() {
+      listening = false;
+      if (!capture) return;
+      capture.processor.onaudioprocess = null;
+      capture.stream.getTracks().forEach((track) => track.stop());
+      capture.context.close();
+      capture = null;
+    }
+
+    async function sendClip(samples, sampleRate) {
+      stopMic();
+      status.textContent = "Transcribing.";
+      const body = new FormData();
+      body.append("file", encodeWav(downsample(samples, sampleRate), 16000), "speech.wav");
+      body.append("heard", "1");
+      const response = await fetch("/local/listen", { method: "POST", body });
+      const data = await response.json();
+      const text = (data.text || "").trim();
+      if (!text) {
+        status.textContent = "I did not catch that. Speak again when you are ready.";
+        listen();
+        return;
+      }
+      line("Customer: " + text);
+      status.textContent = "Thinking.";
+      const turn = await post("/local/turn", { text });
+      if (turn.reply) {
+        line("Agent: " + turn.reply);
+        status.textContent = "Speaking.";
+        await speak(turn.reply);
+      }
+      if (turn.ended) {
+        status.textContent = "The call has closed. End and save to keep the recording.";
+        return;
+      }
+      status.textContent = "Your turn. Speak as Purnachandra.";
+      listen();
+    }
+
+    async function listen() {
+      if (!active || listening) return;
+      listening = true;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const context = new AudioContext();
+      const source = context.createMediaStreamSource(stream);
+      const processor = context.createScriptProcessor(4096, 1, 1);
+      const mute = context.createGain();
+      mute.gain.value = 0;
+      source.connect(processor);
+      processor.connect(mute);
+      mute.connect(context.destination);
+      const frameSeconds = 4096 / context.sampleRate;
+      const needed = Math.max(3, Math.round(0.25 / frameSeconds));
+      const quietNeeded = Math.max(12, Math.round(1.6 / frameSeconds));
+      const state = { parts: [], loud: 0, quiet: 0, heard: false };
+      capture = { context, processor, stream };
+      processor.onaudioprocess = (event) => {
+        if (!listening) return;
+        const channel = new Float32Array(event.inputBuffer.getChannelData(0));
+        let energy = 0;
+        for (let index = 0; index < channel.length; index += 1) energy += channel[index] * channel[index];
+        const loud = Math.sqrt(energy / channel.length) > 0.02;
+        if (loud) {
+          state.loud += 1;
+          state.quiet = 0;
+          if (state.loud >= needed) state.heard = true;
+          state.parts.push(channel);
+        } else if (state.heard) {
+          state.quiet += 1;
+          state.parts.push(channel);
+          if (state.quiet >= quietNeeded) {
+            const length = state.parts.reduce((sum, part) => sum + part.length, 0);
+            const merged = new Float32Array(length);
+            let offset = 0;
+            state.parts.forEach((part) => { merged.set(part, offset); offset += part.length; });
+            sendClip(merged, context.sampleRate);
+          }
+        }
+      };
+    }
+
+    document.querySelectorAll("[data-number]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        stopMic();
+        active = true;
+        log.textContent = "";
+        note.textContent = button.dataset.note;
+        status.textContent = "Starting.";
+        const data = await post("/local/start", { number: button.dataset.number });
+        if (data.reply) {
+          line("Agent: " + data.reply);
+          status.textContent = "Speaking.";
+          await speak(data.reply);
+        }
+        status.textContent = "Your turn. Speak as Purnachandra.";
+        listen();
+      });
+    });
+
+    document.getElementById("end").addEventListener("click", async () => {
+      active = false;
+      stopMic();
+      status.textContent = "Saving.";
+      const data = await post("/local/end", {});
+      if (data.saved) {
+        status.textContent = "Saved " + data.call_id + ". Play it on the calls page.";
+        line("Saved " + data.call_id);
+      } else {
+        status.textContent = "Nothing to save.";
+      }
+    });
+  </script>
+</body>
+</html>
