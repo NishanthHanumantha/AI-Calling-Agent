@@ -1868,8 +1868,18 @@ def test_an_east_place_question_does_not_boost_the_place_names():
     assert "Townpark" not in terms
     assert "Electronic City" not in terms
 
-    app_v3.conversation_memory.update({"customer_part": "South", "active_project_ids": ["sobha-townpark"]})
-    assert "Townpark" in stt_keyterms()
+    app_v3.conversation_memory.update({
+        "customer_part": "South",
+        "active_project_ids": ["sobha-townpark", "sobha-magnus"],
+        "last_agent_question": "Are you looking closer to Electronic City, Bannerghatta, or Banashankari?",
+    })
+    south = stt_keyterms()
+    assert "Townpark" not in south
+    assert "Bannerghatta" not in south
+    app_v3.conversation_memory["last_agent_question"] = "Would you like to know anything else about the project?"
+    follow = stt_keyterms()
+    assert "Townpark" not in follow
+    assert "Magnus" in follow
 
 
 def test_a_yes_to_altair_is_not_heard_as_bhoganahalli(monkeypatch):

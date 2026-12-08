@@ -1,0 +1,31 @@
+{
+  "phone": "9000000103",
+  "calls": 1,
+  "last_call_id": "",
+  "spoke": true,
+  "preferences": {
+    "customer_name": "Purnachandra",
+    "customer_language": "en-IN",
+    "language_explicit": true,
+    "customer_part": "South",
+    "customer_place": "Banashankari",
+    "customer_purpose": "live",
+    "customer_bedrooms": 3,
+    "customer_configuration": "3 BHK",
+    "wants_plot": false,
+    "price_ceiling": null,
+    "price_strict": false,
+    "active_project_ids": ["sobha-valley-view"],
+    "pending_project_ids": [],
+    "visit_outcome": "Will check and confirm later",
+    "visit_day": null,
+    "selected_slot": null,
+    "callback_when": null
+  },
+  "turns": [
+    {
+      "customer": "I will check and confirm the visit later.",
+      "reply": "Take your time, Purnachandra. Should I wait while you check?"
+    }
+  ]
+}

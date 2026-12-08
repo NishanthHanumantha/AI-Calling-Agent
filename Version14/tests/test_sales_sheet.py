@@ -162,7 +162,7 @@ def test_a_visit_no_and_a_later_are_stored_without_a_new_question():
         "last_agent_question": "Would you like to schedule a site visit?",
     })
     spoken = _turn("No.")
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "?" not in spoken
     assert app_v3.conversation_memory["visit_outcome"] == "Clear no"
 
@@ -173,7 +173,7 @@ def test_a_visit_no_and_a_later_are_stored_without_a_new_question():
         "last_agent_question": "Would you like to schedule a site visit?",
     })
     spoken = _turn("I will let you know later.")
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert app_v3.conversation_memory["visit_outcome"] == "Will check and confirm later"
 
 

@@ -1,0 +1,31 @@
+{
+  "phone": "9000000101",
+  "calls": 1,
+  "last_call_id": "",
+  "spoke": true,
+  "preferences": {
+    "customer_name": "Purnachandra",
+    "customer_language": "en-IN",
+    "language_explicit": true,
+    "customer_part": "South",
+    "customer_place": "Banashankari",
+    "customer_purpose": "live",
+    "customer_bedrooms": 3,
+    "customer_configuration": "3 BHK",
+    "wants_plot": false,
+    "price_ceiling": null,
+    "price_strict": false,
+    "active_project_ids": ["sobha-valley-view"],
+    "pending_project_ids": [],
+    "visit_outcome": null,
+    "visit_day": null,
+    "selected_slot": null,
+    "callback_when": null
+  },
+  "turns": [
+    {
+      "customer": "I am Purnachandra. I want a 3 BHK in Banashankari for my own use.",
+      "reply": "We can continue with SOBHA Valley View. Would you like to know anything else about the project?"
+    }
+  ]
+}

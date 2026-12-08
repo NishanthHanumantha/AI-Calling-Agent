@@ -296,3 +296,111 @@ def test_a_silent_call_leaves_the_earlier_card():
     assert card["preferences"]["customer_name"] == "Meera"
     assert card["calls"] == 1
     assert card["last_call_id"] == "call-1"
+
+
+def test_a_browser_keeps_the_first_greeting_and_continues_by_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(customer_memory, "BROWSERS", tmp_path)
+    token = "a" * 32
+    saved = customer_memory.save_browser(
+        token,
+        {
+            "customer_name": "Anudeep",
+            "customer_part": "South",
+            "customer_place": "Banashankari",
+            "active_project_ids": ["sobha-valley-view"],
+        },
+        [{"customer": "I am Anudeep.", "reply": "Which part of Bengaluru are you looking at?"}],
+        "20261208T000000Z",
+        "2026-12-08T05:00:00+00:00",
+    )
+    assert saved is not None
+    assert customer_memory.save_browser(
+        token,
+        {"customer_name": "Other"},
+        [{"customer": "", "reply": "Hi, this is Sobha Limited calling."}],
+    ) is None
+    card = customer_memory.load_browser(token)
+    assert card["calls"] == 1
+    assert card["started_at"] == "2026-12-08T05:00:00+00:00"
+    brief = customer_memory.continue_brief(card, ["SOBHA Valley View"])
+    assert brief["label"] == "Continue Second call as Anudeep"
+    assert brief["detail"] == (
+        "South Bengaluru, Banashankari, SOBHA Valley View. The visit was not discussed."
+    )
+    assert app_v3.begin_browser_call(token, fresh=True) == app_v3.FIRST_GREETING
+    again = app_v3.begin_browser_call(token, fresh=False)
+    assert again.startswith("Hi Anudeep, this is Sobha Limited calling again.")
+    assert "Banashankari" in again
+
+
+def test_a_metro_map_is_one_spoken_distance():
+    spoken = app_v3._spoken_distance(
+        "Can you let me know about the distance from the Townpark metro line?",
+        "5 M I N WA L K TO Bannerghatta Road 1 0 M I N WA L K TO Kalena Agrahara "
+        "Metro Station 2 5 M I N D R I V E TO Electronic City via NICE Road",
+    )
+    assert spoken == "The project is a 10 minute walk from Kalena Agrahara Metro Station."
+    assert "P I N K" not in spoken
+
+
+def test_a_booked_visit_is_not_offered_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(customer_memory, "BROWSERS", tmp_path)
+    token = "c" * 32
+    customer_memory.save_browser(
+        token,
+        {
+            "customer_name": "Vishnu",
+            "active_project_ids": ["sobha-magnus"],
+            "visit_outcome": "Clear yes",
+            "visit_day": "12 December",
+            "selected_slot": "Afternoon",
+        },
+        [{"customer": "Saturday in the afternoon.", "reply": "Have a good day."}],
+    )
+    brief = customer_memory.continue_brief(
+        customer_memory.load_browser(token),
+        ["SOBHA Magnus"],
+    )
+    assert brief["finished"] is True
+    assert brief["label"] == ""
+    assert brief["detail"] == "A visit to SOBHA Magnus is already arranged for 12 December, Afternoon."
+    line = app_v3.begin_browser_call(token, fresh=False)
+    assert "already noted for 12 December at Afternoon" in line
+    assert "good time" not in line.lower()
+    assert app_v3.conversation_memory["stage"] == "closed"
+    assert "<Hangup" in app_v3._start_twiml(line)
+    assert app_v3.begin_browser_call(token, fresh=True) == app_v3.FIRST_GREETING
+
+
+def test_a_fresh_start_begins_the_count_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(customer_memory, "BROWSERS", tmp_path)
+    token = "d" * 32
+    memory = {
+        "customer_name": "Jitesh",
+        "customer_part": "East",
+        "fresh_start": True,
+    }
+    turns = [{"customer": "I am Jitesh.", "reply": "Which part of Bengaluru are you considering?"}]
+    customer_memory.save_browser(token, {**memory, "fresh_start": False}, turns, "old")
+    customer_memory.save_browser(token, memory, turns, "new")
+    card = customer_memory.load_browser(token)
+    assert card["calls"] == 1
+    brief = customer_memory.continue_brief(card)
+    assert brief["label"] == "Continue Second call as Jitesh"
+    customer_memory.save_browser(token, {**memory, "fresh_start": False}, turns, "next")
+    assert customer_memory.load_browser(token)["calls"] == 2
+
+
+def test_a_yes_without_a_date_is_kept():
+    app_v3.conversation_memory.update({
+        "stage": "visit_when",
+        "visit_offered": True,
+        "visit_outcome": "Clear yes",
+        "active_project_ids": ["sobha-one-world"],
+        "last_agent_question": "What date and time would suit you for the visit?",
+    })
+    spoken = _say("That, I will look into it and I will let you know later.")
+    assert app_v3.conversation_memory["visit_outcome"] == "Clear yes"
+    assert app_v3.conversation_memory["stage"] == "closed"
+    assert "call you back to fix a date and time" in spoken.lower()
+    assert "sales advisor" not in spoken.lower()

@@ -169,7 +169,7 @@ def test_a_declined_name_in_the_south_declines_the_visit():
     )
     expect(
         "No thanks.",
-        "sales advisor",
+        "call you back",
         stage="closed",
         absent=("?",),
         visit_outcome="Clear no",
@@ -199,7 +199,7 @@ def test_a_four_bedroom_in_north_is_not_invented():
     )
     expect(
         "A 4 bedroom.",
-        "sales advisor",
+        "call you back",
         stage="closed",
         absent=("sarjapur", "whitefield"),
         customer_bedrooms=4.0,
@@ -240,7 +240,7 @@ def test_north_for_myself_hears_the_price_and_defers_the_visit():
     expect("No.", "site visit", stage="propose_slot")
     expect(
         "I will let you know later.",
-        "sales advisor",
+        "call you back",
         stage="closed",
         visit_outcome="Will check and confirm later",
         customer_name="Rahul",
@@ -474,7 +474,7 @@ def test_ya_through_nope_matches_the_south_investment_call():
     expect("No.", "site visit", "townpark", stage="propose_slot")
     expect(
         "nope",
-        "sales advisor",
+        "call you back",
         stage="closed",
         absent=("?",),
         visit_outcome="Clear no",
@@ -495,7 +495,7 @@ def test_not_really_declines_the_visit():
     })
     expect(
         "Not really.",
-        "sales advisor",
+        "call you back",
         stage="closed",
         absent=("?",),
         visit_outcome="Clear no",

@@ -3,8 +3,8 @@ import re
 import math
 import html
 import traceback
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import fitz
 import requests
 from dotenv import load_dotenv
@@ -40,7 +40,6 @@ TWILIO_SAY_VOICE = os.getenv("TWILIO_SAY_VOICE", "Polly.Aditi")
 
 # Gather: longer wait + fixed pause after speech reduces early cut-off from background noise
 GATHER_TIMEOUT = "30"
-GATHER_SPEECH_TIMEOUT = "5"
 
 MAX_EMPTY_RETRIES = 3
 
@@ -520,11 +519,6 @@ def parse_bookable_slot(speech):
     return None
 
 
-def names_a_day(text):
-    """True when the customer named a visit day, not some other sentence."""
-    return chosen_day(text) is not None
-
-
 def chosen_day(text):
     """The day they named, without the rest of the sentence."""
     match = re.search(
@@ -583,7 +577,10 @@ _WEEKDAYS = {
 
 def _call_date():
     """The date of the call in India, including a late evening."""
-    return datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    try:
+        return datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    except ZoneInfoNotFoundError:
+        return (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
 
 
 def _date_label(day):
@@ -1600,7 +1597,8 @@ def needs_time(text):
     return any(clue in text_lower for clue in clues)
 
 
-ADVISOR_CLOSE = "I will have our sales advisor get in touch with you. Have a good day."
+ADVISOR_CLOSE = "Okay. I will call you back regarding this. Have a good day."
+DATE_CALLBACK_CLOSE = "Okay. I will call you back to fix a date and time. Have a good day."
 SHARE_CLOSE = "I will arrange to share the details of the project with you. Have a good day."
 
 
@@ -2720,6 +2718,72 @@ def _project_fact_source(brochure_context):
     return f"{brochure_context or ''}\n{cards}\n{kb}"
 
 
+def _spaced_map(text):
+    """A brochure map read as single capitals, not a spoken sentence."""
+    return len(re.findall(r"\b[A-Z]\b", text or "")) >= 6
+
+
+def _collapse_map_tokens(text):
+    """Join letters and digits that the map split apart. Real words stay separate."""
+    out = []
+    buf = ""
+
+    def flush():
+        nonlocal buf
+        if buf:
+            out.append(buf)
+            buf = ""
+
+    for token in (text or "").split():
+        if len(token) == 1 and token.isalnum():
+            buf += token
+        elif buf and token.isupper() and token.isalpha() and len(token) <= 3:
+            buf += token
+        else:
+            flush()
+            out.append(token)
+    flush()
+    words = []
+    for token in out:
+        if any(char.isdigit() for char in token) or (token.isupper() and len(token) > 3):
+            for word in ("MINUTES", "MINUTE", "WALK", "DRIVE", "MIN", "TO"):
+                token = re.sub(word, f" {word} ", token)
+            words.extend(token.split())
+        else:
+            words.append(token)
+    return " ".join(words)
+
+
+def _distance_phrases(text):
+    """Walk and drive times written on a location map."""
+    collapsed = _collapse_map_tokens(text)
+    found = []
+    for match in re.finditer(
+        r"(\d+)\s+MIN\s+(WALK|DRIVE)\s+TO\s+(.+?)(?=\s+\d+\s+MIN\b|$)",
+        collapsed,
+    ):
+        minutes, mode, place = match.groups()
+        place = re.split(r"\s+(?:LO|GREEN|YELLOW|PINK|LOCATION)\b", place, maxsplit=1)[0]
+        place = re.sub(r"\s+", " ", place).strip(" .")
+        if place and len(place) < 80:
+            found.append((minutes, mode.lower(), place))
+    return found
+
+
+def _spoken_distance(user_text, source):
+    """One distance sentence. A metro question prefers the metro station."""
+    phrases = _distance_phrases(source)
+    if not phrases:
+        return None
+    metro = [item for item in phrases if "metro" in item[2].lower()]
+    if re.search(r"\bmetro\b", user_text or "", re.I) and metro:
+        minutes, mode, place = metro[0]
+    else:
+        minutes, mode, place = phrases[0]
+    project = _known_project_phrase() or "The project"
+    return f"{project} is a {minutes} minute {mode} from {place}."
+
+
 def _written_fact(kind, user_text, source):
     """One sentence copied from the brochure or the card, or nothing."""
     if kind == "area":
@@ -2769,7 +2833,18 @@ def _answer_strict_fact(user_text, kind):
         "floorplan" if kind == "area" else "location",
         turn_query(user_text),
     )
-    return _written_fact(kind, user_text, _project_fact_source(brochure_context)) or FACT_NOT_CONFIRMED
+    source = _project_fact_source(brochure_context)
+    if kind == "place" and re.search(
+        r"\b(metro|distance|how far|how long|walk)\b", user_text or "", re.I
+    ):
+        spoken = _spoken_distance(user_text, source)
+        if spoken:
+            followed = follow_on(spoken)
+            return spoken if followed is OFFER_THE_VISIT else followed
+    written = _written_fact(kind, user_text, source) or FACT_NOT_CONFIRMED
+    if _spaced_map(written):
+        return FACT_NOT_CONFIRMED
+    return written
 
 
 def _statement(text):
@@ -3730,6 +3805,8 @@ def reset_memory():
     conversation_memory["customer_language"] = "en-IN"
     conversation_memory["language_explicit"] = False
     conversation_memory["dialed_number"] = ""
+    conversation_memory["browser_id"] = ""
+    conversation_memory["fresh_start"] = False
     conversation_memory["returning"] = False
     conversation_memory["previous_turns"] = []
     conversation_memory["prior_calls"] = 0
@@ -4145,61 +4222,6 @@ def propose_slot_twiml():
 
 {gather_block(visit_schedule_question())}
 
-</Response>
-"""
-
-
-def visit_day_twiml():
-    """After yes to visit — ask which day only (time comes next as fixed slots)."""
-    conversation_memory["visit_offered"] = True
-    return f"""
-<Response>
-
-{gather_block(
-    "Great. Which day would suit you best for the visit — for example today, tomorrow, "
-    "this Saturday or Sunday, or a weekday?"
-)}
-
-</Response>
-"""
-
-
-def visit_slot_choice_twiml(is_retry=False):
-    """Present the four fixed slots."""
-    prefix = (
-        "Sorry, I didn't catch the time. "
-        if is_retry
-        else ""
-    )
-    prompt = (
-        f"{prefix}"
-        f"We have these slots — {VISIT_SLOTS_SPOKEN}. "
-        "Which one works best for you?"
-    )
-    return f"""
-<Response>
-
-{gather_block(prompt)}
-
-</Response>
-"""
-
-
-def booking_confirmed_twiml():
-    """Final confirmation after day + slot captured."""
-    day = conversation_memory.get("visit_day") or "your chosen day"
-    slot = conversation_memory.get("selected_slot") or ""
-    safe_day = escape_twiml(day)
-    safe_slot = escape_twiml(slot)
-    msg = (
-        f"Wonderful. Your slot has been booked for {safe_day}, at {safe_slot}. "
-        "Our sales advisor will reconfirm the visit with you. "
-        "Thank you for your time. Have a great day."
-    )
-    return f"""
-<Response>
-{say_block(msg, escape_content=False)}
-<Hangup/>
 </Response>
 """
 
@@ -4934,9 +4956,14 @@ def customer_language():
 
 def stt_language_code():
     """Send a language the customer named. A detection leaves the next clip open."""
-    if conversation_memory.get("language_explicit"):
-        return customer_language()
-    return "unknown"
+    if not conversation_memory.get("language_explicit"):
+        return "unknown"
+    code = customer_language()
+    named = {name: language for name, language in _NAMED_LANGUAGES}
+    code = named.get(str(code).strip().lower(), code)
+    if code not in {"en-IN", *SPOKEN_LANGUAGES}:
+        return "unknown"
+    return code
 
 
 def _heard_the_offer(text):
@@ -5543,6 +5570,15 @@ def _known_project_phrase():
     return f"{projects[0]['spoken']} and {projects[1]['spoken']}"
 
 
+def _visit_is_arranged():
+    """A clear yes with both a day and a time. That customer is finished."""
+    return (
+        conversation_memory.get("visit_outcome") == "Clear yes"
+        and bool((conversation_memory.get("visit_day") or "").strip())
+        and bool((conversation_memory.get("selected_slot") or "").strip())
+    )
+
+
 def _noted_when():
     day = (conversation_memory.get("visit_day") or "").strip()
     slot = (conversation_memory.get("selected_slot") or "").strip()
@@ -5628,11 +5664,18 @@ def opening_line():
     )
     outcome = conversation_memory.get("visit_outcome")
     project = _known_project_phrase()
+    if outcome == "Clear yes" and _visit_is_arranged():
+        target = project or "the project"
+        conversation_memory["stage"] = "closed"
+        return (
+            f"{lead} Your visit to {target} is already noted{_noted_when()}. "
+            "Have a good day."
+        )
     if outcome == "Clear yes":
         target = project or "the project"
         return (
-            f"{lead} Your visit to {target} is already noted{_noted_when()}. "
-            "Is now a good time to continue?"
+            f"{lead} Last time you agreed to visit {target}. "
+            "Is now a good time to fix the date and time?"
         )
     if outcome == "Clear no":
         return f"{lead} Last time you preferred not to go ahead. Is now a good time to continue?"
@@ -5662,6 +5705,11 @@ def _resume_line():
     """The next line after a returning customer says yes. Known steps are not asked again."""
     outcome = conversation_memory.get("visit_outcome")
     project = _known_project_phrase()
+    if outcome == "Clear yes" and not _visit_is_arranged():
+        conversation_memory["stage"] = "visit_when"
+        conversation_memory["visit_offered"] = True
+        conversation_memory["catalog_done"] = True
+        return VISIT_WHEN_QUESTION
     if outcome == "Clear yes":
         target = project or "the project"
         conversation_memory["stage"] = "closed"
@@ -5715,17 +5763,26 @@ def begin_call(number=""):
     return opening_line()
 
 
+def begin_browser_call(token: str, fresh: bool = False):
+    """A review browser. A fresh call keeps today's greeting and still saves under this browser."""
+    from local_call.customer_memory import browser_key, load_browser
+
+    reset_memory()
+    conversation_memory["browser_id"] = browser_key(token)
+    conversation_memory["fresh_start"] = bool(fresh)
+    if fresh:
+        return opening_line()
+    card = load_browser(token)
+    if card:
+        _apply_customer_card(card)
+    return opening_line()
+
+
 @app.api_route("/voice", methods=["GET", "POST"])
 async def voice(number: str = ""):
     """Start the call and begin the greeting stage (GET or POST — Twilio may use either)."""
     try:
-        twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-
-{gather_block(begin_call(number))}
-
-</Response>
-"""
+        twiml = _start_twiml(begin_call(number))
         return Response(content=twiml, media_type="application/xml")
     except Exception:
         traceback.print_exc()
@@ -5736,6 +5793,38 @@ async def voice(number: str = ""):
 </Response>
 """
         return Response(content=fallback, media_type="application/xml")
+
+
+async def voice_browser(token: str, fresh: bool = False):
+    """Start from a browser card. The phone greeting is voice()."""
+    try:
+        twiml = _start_twiml(begin_browser_call(token, fresh))
+        return Response(content=twiml, media_type="application/xml")
+    except Exception:
+        traceback.print_exc()
+        fallback = """<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+<Say>An application error occurred. Goodbye.</Say>
+<Hangup/>
+</Response>
+"""
+        return Response(content=fallback, media_type="application/xml")
+
+
+def _start_twiml(line):
+    """A finished visit hangs up. Every other opening keeps listening."""
+    body = (
+        f"{say_block(line)}\n<Hangup/>"
+        if conversation_memory.get("stage") == "closed"
+        else gather_block(line)
+    )
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+
+{body}
+
+</Response>
+"""
 
 
 def decline_project_twiml():
@@ -5888,6 +5977,9 @@ async def handle_speech(request: Request, SpeechResult: str = Form(default="")):
             media_type="application/xml",
         )
     if conversation_memory.get("visit_offered") and defers_the_visit(user_text):
+        already_yes = conversation_memory.get("visit_outcome") == "Clear yes"
+        if already_yes:
+            return advisor_followup_twiml(DATE_CALLBACK_CLOSE)
         _remember_visit(user_text, "Will check and confirm later")
         return advisor_followup_twiml()
 

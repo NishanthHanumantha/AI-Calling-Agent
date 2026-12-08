@@ -22,14 +22,13 @@
     <h2>Collected on the first call</h2>
     <p>Purnachandra. English. South. Banashankari. SOBHA Valley View. Own use. 3 BHK.</p>
     <h2>Where the first call stopped</h2>
-    <p>The visit was not discussed.</p>
+    <p id="stopped">Choose an example to see where that first call stopped.</p>
     <h2>How the second call proceeds</h2>
     <p>The greeting uses that name, project, and place. It does not ask for the name, the part, the place, the configuration, or the purpose again. The log below is the continuation.</p>
   </section>
   <p>
-    <button type="button" data-number="9000000101" data-note="No visit was saved. A yes continues with SOBHA Valley View.">No visit saved</button>
-    <button type="button" data-number="9000000102" data-note="A clear yes was saved. A yes closes, because the visit is already noted.">Visit already agreed</button>
-    <button type="button" data-number="9000000103" data-note="Will check later was saved. A yes offers the visit again.">Will check later</button>
+    <button type="button" data-number="9000000101" data-note="No visit was saved. A yes continues with SOBHA Valley View." data-stopped="The visit was not discussed.">No visit saved</button>
+    <button type="button" data-number="9000000103" data-note="Will check later was saved. A yes offers the visit again." data-stopped="Will check and confirm later was saved.">Will check later</button>
     <button type="button" id="end">End and save</button>
   </p>
   <p id="note"></p>
@@ -39,6 +38,7 @@
     const log = document.getElementById("log");
     const status = document.getElementById("status");
     const note = document.getElementById("note");
+    const stopped = document.getElementById("stopped");
     let active = false;
     let capture = null;
     let listening = false;
@@ -66,22 +66,28 @@
       });
     }
 
+    function requestSpeech(text, opening, position) {
+      return fetch("/local/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, opening: !!opening, position })
+      }).then(async (response) => {
+        if (!response.ok) throw new Error("The voice did not speak.");
+        return response.blob();
+      });
+    }
+
     async function speak(text) {
       const spoken = await post("/local/clauses", { text });
       const clauses = spoken.clauses || [text];
       const positions = spoken.positions || [];
+      let pending = null;
       for (let index = 0; index < clauses.length; index += 1) {
-        const response = await fetch("/local/speak", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: clauses[index],
-            opening: index === 0,
-            position: positions[index]
-          })
-        });
-        if (!response.ok) throw new Error("The voice did not speak.");
-        await playBlob(await response.blob());
+        const blob = pending ? await pending : await requestSpeech(clauses[index], index === 0, positions[index]);
+        pending = index + 1 < clauses.length
+          ? requestSpeech(clauses[index + 1], false, positions[index + 1])
+          : null;
+        await playBlob(blob);
       }
     }
 
@@ -141,7 +147,7 @@
       const data = await response.json();
       const text = (data.text || "").trim();
       if (!text) {
-        status.textContent = "I did not catch that. Speak again when you are ready.";
+        status.textContent = data.error || "I did not catch that. Speak again when you are ready.";
         listen();
         return;
       }
@@ -164,8 +170,18 @@
     async function listen() {
       if (!active || listening) return;
       listening = true;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+      } catch (error) {
+        listening = false;
+        status.textContent = "The microphone is not available. Allow it for this page, then press the example again.";
+        return;
+      }
       const context = new AudioContext();
+      await context.resume();
       const source = context.createMediaStreamSource(stream);
       const processor = context.createScriptProcessor(4096, 1, 1);
       const mute = context.createGain();
@@ -209,6 +225,7 @@
         active = true;
         log.textContent = "";
         note.textContent = button.dataset.note;
+        stopped.textContent = button.dataset.stopped;
         status.textContent = "Starting.";
         const data = await post("/local/start", { number: button.dataset.number });
         if (data.reply) {

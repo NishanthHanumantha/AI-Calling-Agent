@@ -1122,7 +1122,7 @@ def test_not_interested_closes_and_bare_okay_does_not_book():
     spoken, _, stage = _turn("Okay, okay, I'm not interested in this.")
     assert stage == "closed"
     assert "site visit" not in spoken.lower()
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "have a good day" in spoken.lower()
     assert CALLS == []
 
@@ -1154,7 +1154,7 @@ def test_not_interested_closes_and_bare_okay_does_not_book():
     })
     spoken, _, stage = _turn("Sunday.")
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "which day" not in spoken.lower()
     assert "ten a m" not in spoken.lower()
     assert "booked for" not in spoken.lower()
@@ -1245,7 +1245,7 @@ def test_not_interested_in_that_continues():
     })
     spoken, _, stage = _turn("I'm not interested.")
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "have a good day" in spoken.lower()
     assert CALLS == []
 
@@ -1389,7 +1389,7 @@ def test_later_about_the_visit_closes_politely():
     spoken, _, stage = _turn("I will let you know later.")
     assert CALLS == []
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "highlights" not in spoken.lower()
     assert "?" not in spoken
 
@@ -1417,7 +1417,7 @@ def test_project_no_and_no_details_close_on_the_visit_day():
     spoken, _, stage = _turn("No, I'm not interested.")
     assert CALLS == []
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "?" not in spoken
 
     app_v3.reset_memory()
@@ -1429,7 +1429,7 @@ def test_project_no_and_no_details_close_on_the_visit_day():
     spoken, _, stage = _turn("I don't need any details.")
     assert CALLS == []
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "?" not in spoken
 
 
@@ -1442,7 +1442,7 @@ def test_good_after_the_visit_was_offered_closes():
     spoken, _, stage = _turn("I'm good for now. Thank you.")
     assert CALLS == []
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "site visit" not in spoken.lower()
 
 
@@ -1671,7 +1671,7 @@ def test_a_lower_budget_offers_a_sales_callback():
     spoken, _, stage = _turn("Yes.")
     assert CALLS == []
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
 
     app_v3.reset_memory()
     CALLS.clear()
@@ -1914,7 +1914,7 @@ def test_come_back_later_closes_the_visit():
     spoken, _, stage = _turn("I will come back to you later.")
     assert CALLS == []
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "?" not in spoken
 
 
@@ -1927,7 +1927,7 @@ def test_a_refusal_of_details_closes():
     spoken, _, stage = _turn("No, I don't want any details.")
     assert CALLS == []
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "?" not in spoken
 
 
@@ -2091,7 +2091,7 @@ def test_a_saturday_sentence_is_confirmed_as_the_day():
     assert CALLS == []
     assert stage == "closed"
     low = spoken.lower()
-    assert "sales advisor" in low
+    assert "call you back" in low
     assert "have a good day" in low
     assert "which day" not in low
     assert "ten a m" not in low
@@ -2108,7 +2108,7 @@ def test_a_saturday_sentence_is_confirmed_as_the_day():
     assert CALLS == []
     assert stage == "closed"
     low = spoken.lower()
-    assert "sales advisor" in low
+    assert "call you back" in low
     assert "ten a m" not in low
     assert "booked for" not in low
     assert "SOBHA" in app_v3.visit_schedule_question()
@@ -2165,7 +2165,7 @@ _VISIT = {
         ("answer_faq", "I see.", _PURPOSE, "answer_faq", "location", "purpose-kept"),
         ("answer_faq", "Maybe.", _PURPOSE, "answer_faq", "location", "purpose-open"),
         ("propose_slot", "Yes.", _VISIT, "visit_when", "date and time", ""),
-        ("propose_slot", "No.", _VISIT, "closed", "sales advisor", ""),
+        ("propose_slot", "No.", _VISIT, "closed", "call you back", ""),
         ("propose_slot", "Hmm.", _VISIT, "propose_slot", "leave it for now", ""),
         ("propose_slot", "Maybe.", _VISIT, "visit_when", "date and time", ""),
     ],
@@ -2571,7 +2571,7 @@ def test_a_project_outside_the_twelve_closes():
     spoken, _, stage = _turn("I am interested in Dream Gardens.")
     assert CALLS == []
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "dream gardens" not in spoken.lower()
 
 
@@ -3375,7 +3375,7 @@ def test_an_open_configuration_stays_with_apartments_and_one_world():
     spoken, _, stage = _turn("I will look into the project and decide later.")
     assert CALLS == []
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "?" not in spoken
 
 
@@ -3506,7 +3506,7 @@ def test_planning_the_visit_later_closes():
     spoken, _, stage = _turn("I will plan and decide it later.")
     assert CALLS == []
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "1768" not in spoken
     assert "bedroom" not in spoken.lower()
 
@@ -3523,7 +3523,7 @@ def test_planning_the_visit_later_closes():
     spoken, _, stage = _turn("I will decide and tell you later.")
     assert CALLS == []
     assert stage == "closed"
-    assert "sales advisor" in spoken.lower()
+    assert "call you back" in spoken.lower()
     assert "have a good day" in spoken.lower()
 
     app_v3.reset_memory()

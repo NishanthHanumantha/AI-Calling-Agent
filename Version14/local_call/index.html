@@ -136,6 +136,7 @@
       <button id="done" type="button" disabled>Done speaking</button>
       <button id="hangup" type="button" disabled>Hang up</button>
     </div>
+    <p id="continue-note" class="quiet" hidden></p>
     <p id="status">Ready.</p>
     <section id="trace" hidden>
       <p id="pace"></p>
@@ -145,6 +146,8 @@
     </section>
   </main>
   <script>
+    const continuing = location.pathname === "/again";
+    const continueNote = document.getElementById("continue-note");
     const startBtn = document.getElementById("start");
     const doneBtn = document.getElementById("done");
     const hangupBtn = document.getElementById("hangup");
@@ -179,14 +182,6 @@
     }
 
     function setStatus(text) { statusEl.textContent = text; }
-
-    function dbg(hypothesisId, message, data) {
-      // #region agent log
-      const payload = {sessionId:"b89e8b",hypothesisId,location:"index.html",message,data,timestamp:Date.now(),runId:"post-fix"};
-      fetch("http://127.0.0.1:7784/ingest/9491e75a-e7f7-4689-8df8-894a4d45047b",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"b89e8b"},body:JSON.stringify(payload)}).catch(()=>{});
-      fetch("/local/debug",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)}).catch(()=>{});
-      // #endregion
-    }
 
     function addLine(who, text) {
       const item = document.createElement("li");
@@ -968,17 +963,6 @@
       const parts = current.parts.slice();
       const startAt = Math.max(0, current.speechStart - current.leadBuffers);
       const sampleRate = current.context.sampleRate;
-      const logged = {
-        phase: current.phase,
-        heard: current.heardSpeech,
-        parts: current.parts.length,
-        maxLevel: Math.round((current.maxLevel || 0) * 1000) / 1000,
-        maxRun: current.maxRun || 0,
-        speechNeeded: current.speechNeeded,
-        threshold: Math.round(speechThreshold(current) * 1000) / 1000,
-        noiseFloor: Math.round((current.noiseFloor || 0) * 1000) / 1000,
-        sampleRate: current.context.sampleRate
-      };
       current.parts = [];
       current.room = [];
       current.heardSpeech = false;
@@ -993,10 +977,7 @@
       current.maxRun = 0;
       clearTimeout(current.maxTimer);
       current.maxTimer = 0;
-      if (!heard) {
-        dbg("A", "capture empty", logged);
-        return null;
-      }
+      if (!heard) return null;
       const merged = downsample(mergeSamples(parts.slice(startAt)), sampleRate, 16000);
       if (merged.length < 16000 * 0.25) return null;
       return encodeWav(merged, 16000);
@@ -1176,15 +1157,6 @@
         capture.parts.push(channel);
         const level = levelOf(channel, capture.context.sampleRate);
         if (capture.phase === "interrupt") {
-          if (!capture._levelAt || performance.now() - capture._levelAt > 2000) {
-            capture._levelAt = performance.now();
-            dbg("A", "barge level", {
-              level: Math.round(level * 1000) / 1000,
-              threshold: Math.round(bargeThreshold(capture) * 1000) / 1000,
-              loud: capture.loudBuffers,
-              calibrated: capture.calibrated
-            });
-          }
           if (!capture.calibrated) {
             capture.room.push(level);
             if (level > bargeThreshold(capture)) {
@@ -1203,7 +1175,6 @@
             capture.loudBuffers = 0;
           }
           if (capture.loudBuffers >= capture.speechNeeded && capture.onInterrupt) {
-            dbg("A", "barge fired", {loud: capture.loudBuffers});
             const notify = capture.onInterrupt;
             capture.onInterrupt = null;
             notify();
@@ -1259,17 +1230,6 @@
         }
         capture.maxLevel = Math.max(capture.maxLevel || 0, level);
         capture.maxRun = Math.max(capture.maxRun || 0, capture.speechBuffers);
-        if (!capture._levelAt || performance.now() - capture._levelAt > 2000) {
-          capture._levelAt = performance.now();
-          dbg("B", "customer level", {
-            level: Math.round(level * 1000) / 1000,
-            threshold: Math.round(speechThreshold(capture) * 1000) / 1000,
-            run: capture.speechBuffers,
-            needed: capture.customerNeeded,
-            heard: capture.heardSpeech,
-            calibrated: capture.calibrated
-          });
-        }
         const opened = noteRoom(capture, level);
         if (opened) {
           capture.maxRun = Math.max(capture.maxRun || 0, capture.speechBuffers);
@@ -1377,7 +1337,6 @@
       busy = true;
       doneBtn.disabled = true;
       setStatus("Transcribing.");
-      dbg("B", "transcribing", {bytes: blob.size, greetingAudible});
       const body = new FormData();
       body.append("file", blob, "speech.wav");
       body.append("heard", greetingAudible ? "1" : "0");
@@ -1495,6 +1454,39 @@
       listen();
     }
 
+    function callerId() {
+      const found = document.cookie.match(/(?:^|; )sobha_caller=([^;]+)/);
+      if (found) return decodeURIComponent(found[1]);
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      const id = Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+      document.cookie = "sobha_caller=" + id + "; Path=/; Max-Age=31536000; SameSite=Lax";
+      return id;
+    }
+
+    async function showContinue() {
+      if (!continuing) return;
+      const response = await fetch("/local/browser?browser=" + encodeURIComponent(callerId()));
+      const data = await response.json();
+      continueNote.hidden = false;
+      if (data.ready && data.finished) {
+        startBtn.disabled = true;
+        startBtn.hidden = true;
+        continueNote.textContent = data.detail;
+        return;
+      }
+      startBtn.hidden = false;
+      if (!data.ready) {
+        startBtn.disabled = true;
+        startBtn.textContent = "Continue call";
+        continueNote.textContent = "No earlier call is saved on this browser.";
+        return;
+      }
+      startBtn.disabled = false;
+      startBtn.textContent = data.label;
+      continueNote.textContent = data.detail;
+    }
+
     async function endCall(message) {
       finishHold(true);
       const shouldScore = active && !scoring;
@@ -1502,11 +1494,12 @@
       busy = false;
       cancelPlayback();
       releaseMic();
-      startBtn.disabled = false;
+      startBtn.disabled = continuing;
       doneBtn.disabled = true;
       hangupBtn.disabled = true;
       if (!shouldScore) {
         setStatus(message);
+        await showContinue();
         return;
       }
       scoring = true;
@@ -1516,8 +1509,10 @@
         const data = await response.json();
         if (data.trace) showTrace(data.trace);
         setStatus(data.scorecard ? message + " Scorecard saved." : message);
+        await showContinue();
       } catch (error) {
         setStatus(message);
+        await showContinue();
       } finally {
         scoring = false;
       }
@@ -1541,7 +1536,7 @@
       try {
         await openCapture("interrupt");
         if (!active) return;
-        await agentTurn("/local/start");
+        await agentTurn("/local/start", { browser: callerId(), fresh: !continuing });
       } catch (error) {
         endCall(error.message);
       }
@@ -1572,6 +1567,12 @@
     });
 
     hangupBtn.addEventListener("click", () => endCall("You hung up."));
+    callerId();
+    if (continuing) {
+      startBtn.textContent = "Continue call";
+      startBtn.disabled = true;
+    }
+    showContinue();
   </script>
 </body>
 </html>

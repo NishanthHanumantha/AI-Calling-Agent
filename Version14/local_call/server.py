@@ -38,6 +38,7 @@ TRANSLATE_URL = "https://api.sarvam.ai/translate"
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = Path(__file__).resolve().parent / "runs"
+EXAMPLES = Path(__file__).resolve().parent / "examples"
 load_dotenv(ROOT / ".env")
 load_dotenv(ROOT.parent / ".env", override=False)
 sys.path.insert(0, str(ROOT))
@@ -77,7 +78,7 @@ def stakeholder_allowed(request: Request) -> bool:
 
 
 def _gate_page(next_path: str, rejected: bool = False) -> HTMLResponse:
-    safe = next_path if next_path in {"/", "/calls"} else "/"
+    safe = next_path if next_path in {"/", "/calls", "/again"} else "/"
     message = "That password is not the one for this review." if rejected else ""
     error = f'<p class="error">{message}</p>' if message else ""
     body = f"""<!DOCTYPE html>
@@ -137,7 +138,7 @@ def _gate_page(next_path: str, rejected: bool = False) -> HTMLResponse:
 async def stakeholder_gate(request: Request, call_next):
     if request.url.path == "/local/enter" or stakeholder_allowed(request):
         return await call_next(request)
-    if request.url.path in {"/", "/calls"}:
+    if request.url.path in {"/", "/calls", "/again"}:
         return _gate_page(request.url.path)
     return Response(status_code=401)
 PAGE = Path(__file__).with_name("index.html")
@@ -159,8 +160,10 @@ class Turn(BaseModel):
 
 
 class StartCall(BaseModel):
-    """An optional number for a memory example. The review page sends none."""
+    """An optional number for a memory example. A browser id is the review caller."""
     number: str = ""
+    browser: str = ""
+    fresh: bool = False
 
 
 def spoken_reply(xml):
@@ -212,7 +215,7 @@ async def enter_review(request: Request, passphrase: str = Form(""), next: str =
     given = (passphrase or "").strip()
     if not phrase or not hmac.compare_digest(given, phrase):
         return _gate_page(next, rejected=True)
-    target = next if next in {"/", "/calls"} else "/"
+    target = next if next in {"/", "/calls", "/again"} else "/"
     response = RedirectResponse(target, status_code=303)
     response.set_cookie(
         STAKEHOLDER_COOKIE,
@@ -228,6 +231,30 @@ async def enter_review(request: Request, passphrase: str = Form(""), next: str =
 @local_app.get("/")
 def page():
     return FileResponse(PAGE, headers={"Cache-Control": "no-store"})
+
+
+@local_app.get("/again")
+def again_page():
+    """The same review page. This address continues the browser's saved call."""
+    return FileResponse(PAGE, headers={"Cache-Control": "no-store"})
+
+
+@local_app.get("/local/browser")
+def browser_card(browser: str = ""):
+    """The continue button for this browser. No card means there is nothing to continue."""
+    from local_call.customer_memory import continue_brief, load_browser
+
+    card = load_browser(browser)
+    if card is None:
+        return {"ready": False}
+    names = []
+    for item in (card.get("preferences") or {}).get("active_project_ids") or []:
+        project = app_v3.catalog.BY_ID.get(item)
+        if project:
+            names.append(project["spoken"])
+    brief = continue_brief(card, names)
+    brief["ready"] = True
+    return brief
 
 
 @local_app.get("/memory")
@@ -278,6 +305,18 @@ def saved_call(call_id: str):
     return found
 
 
+def _restore_example(number: str) -> None:
+    """Put a memory example back before it is loaded. A saved demo does not replace it."""
+    from local_call.customer_memory import CUSTOMERS, phone_key
+
+    key = phone_key(number)
+    source = EXAMPLES / f"{key}.json" if key else None
+    if source is None or not source.is_file():
+        return
+    CUSTOMERS.mkdir(parents=True, exist_ok=True)
+    (CUSTOMERS / f"{key}.json").write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+
+
 @local_app.post("/local/start")
 async def start_call(start: StartCall = StartCall()):
     """Start a call. No number is the review greeting. A number loads that card."""
@@ -286,7 +325,12 @@ async def start_call(start: StartCall = StartCall()):
     call_log.begin()
     started = time.perf_counter()
     number = (start.number or "").strip()
-    payload = payload_from(await app_v3.voice(number))
+    browser = (start.browser or "").strip()
+    if browser and not number:
+        payload = payload_from(await app_v3.voice_browser(browser, fresh=start.fresh))
+    else:
+        _restore_example(number)
+        payload = payload_from(await app_v3.voice(number))
     decision_ms = int((time.perf_counter() - started) * 1000)
     call_log.add_reply(
         payload["reply"],
@@ -476,7 +520,7 @@ def trace_snapshot() -> dict:
 
 
 def _save_and_score():
-    from local_call.customer_memory import save_card
+    from local_call.customer_memory import save_browser, save_card
     from local_call.sales_sheet import record_finished_call
 
     call_log.callback_when = app_v3.conversation_memory.get("callback_when")
@@ -485,6 +529,13 @@ def _save_and_score():
         app_v3.conversation_memory,
         call_log.turns,
         call_log.call_id,
+    )
+    save_browser(
+        app_v3.conversation_memory.get("browser_id") or "",
+        app_v3.conversation_memory,
+        call_log.turns,
+        call_log.call_id,
+        call_log.started_at,
     )
     path = call_log.save(RUNS)
     record = call_log.as_dict()
@@ -854,10 +905,23 @@ def joined_audio(response, first, pending) -> bytes:
 
 
 def prepare_greeting():
-    """Voice the English greeting once. Later calls play these files."""
+    """Voice the greeting and the repeated script lines once. Later calls play these files."""
     if not app_v3.SARVAM_API_KEY:
         return
-    for clause in speech_clauses(GREETING):
+    ready = [
+        GREETING,
+        app_v3.NAME_QUESTION,
+        app_v3.NAME_AGAIN,
+        app_v3.catalog.AREA_QUESTION,
+        app_v3.catalog.CONFIGURATION_QUESTION,
+        app_v3.catalog.PURPOSE_QUESTION,
+        "Okay, that's good. Are you looking closer to Electronic City, Bannerghatta, or Banashankari?",
+        "Okay, that's good. Are you looking closer to Whitefield, Panathur, Sarjapur, Koramangala, or Bhoganahalli?",
+        "Sure. What time should I call you back?",
+        app_v3.ADVISOR_CLOSE,
+        app_v3.DATE_CALLBACK_CLOSE,
+    ]
+    for clause in [part for line in ready for part in speech_clauses(line)]:
         if _greeting_ready.get(clause):
             continue
         try:
@@ -1303,18 +1367,11 @@ def stt_keyterms():
                     terms.append(project["spoken"])
             terms.append("both")
         elif _offered_project_names() and not _configuration_question_open():
-            terms = list(_offered_project_names())
-        south_places = {"electronic city", "bannerghatta", "banashankari"}
-        east_places = {"panathur", "whitefield", "sarjapur", "koramangala", "bhoganahalli"}
-        south_question = bool(offered) and any(place.lower() in south_places for place in offered) and not any(
-            place.lower() in east_places for place in offered
-        )
-        if (
-            "sobha-townpark" in (memory.get("active_project_ids") or [])
-            or memory.get("customer_part") == "South"
-            or south_question
-            or "townpark" in last.lower()
-        ):
+            terms = [
+                name for name in _offered_project_names()
+                if "townpark" not in name.lower() or "townpark" in low
+            ]
+        elif "townpark" in low:
             terms.append("Townpark")
     seen = []
     for term in terms:
@@ -1392,40 +1449,9 @@ def unanswered_greeting(text):
     return True
 
 
-def _agent_log(hypothesis_id: str, message: str, data: dict) -> None:
-    # #region agent log
-    payload = {
-        "sessionId": "b89e8b",
-        "hypothesisId": hypothesis_id,
-        "location": "server.py",
-        "message": message,
-        "data": data,
-        "timestamp": int(time.time() * 1000),
-        "runId": "post-fix",
-    }
-    line = json.dumps(payload) + "\n"
-    for path in (
-        Path(r"c:\Users\nishanth.h\ai-calling-agent\.cursor\debug-b89e8b.log"),
-        Path(__file__).resolve().parent / "debug-b89e8b.ndjson",
-    ):
-        try:
-            with path.open("a", encoding="utf-8") as handle:
-                handle.write(line)
-        except OSError:
-            pass
-    # #endregion
-
-
 def transcribe_clip(audio: bytes, heard: str = "1") -> dict:
     """Saaras on one clip. The browser speech service is not used."""
     if len(audio) < 800 or not clip_has_speech(audio):
-        # #region agent log
-        _agent_log("B", "listen dropped before speech service", {
-            "reason": "too_small" if len(audio) < 800 else "no_speech",
-            "bytes": len(audio),
-            "heard": str(heard),
-        })
-        # #endregion
         return {"text": ""}
     if not app_v3.SARVAM_API_KEY:
         return {"text": "", "error": "Speech transcription is not configured."}
@@ -1456,55 +1482,20 @@ def transcribe_clip(audio: bytes, heard: str = "1") -> dict:
     body = response.json()
     transcript = (body.get("transcript") or "").strip()
     if transcript_is_only_keyterms(transcript):
-        # #region agent log
-        _agent_log("C", "listen dropped", {"reason": "keyterms", "chars": len(transcript)})
-        # #endregion
         return {"text": ""}
     if mostly_echo(transcript, app_v3.conversation_memory.get("last_spoken_reply")):
         print("DROPPED ECHO:", transcript, flush=True)
-        # #region agent log
-        _agent_log("C", "listen dropped", {"reason": "echo", "chars": len(transcript), "heard_text": transcript[:80]})
-        # #endregion
         return {"text": ""}
     if unanswered_greeting(transcript):
         print("DROPPED GREETING:", transcript, flush=True)
-        # #region agent log
-        _agent_log("C", "listen dropped", {"reason": "greeting", "chars": len(transcript), "heard_text": transcript[:80]})
-        # #endregion
         return {"text": ""}
     if str(heard) == "0" and lone_yes(transcript):
-        # #region agent log
-        _agent_log("C", "listen dropped", {"reason": "lone_yes", "chars": len(transcript)})
-        # #endregion
         return {"text": ""}
     if transcript:
         app_v3.note_detected_language(body.get("language_code"), transcript)
         call_log.note_stt(transcript, int((time.perf_counter() - started) * 1000))
         call_log.note_clip(audio)
-    # #region agent log
-    _agent_log("C", "listen kept" if transcript else "listen empty transcript", {
-        "reason": "kept" if transcript else "empty",
-        "chars": len(transcript),
-        "heard_text": transcript[:80],
-        "language_code": body.get("language_code"),
-        "spoken_language": app_v3.customer_language(),
-    })
-    # #endregion
     return {"text": transcript}
-
-
-@local_app.post("/local/debug")
-async def local_debug(request: Request):
-    """Browser listening trace for this review. It does not choose a spoken line."""
-    try:
-        body = await request.json()
-    except Exception:
-        return Response(status_code=204)
-    if isinstance(body, dict):
-        # #region agent log
-        _agent_log(str(body.get("hypothesisId") or "A"), str(body.get("message") or "client"), body.get("data") if isinstance(body.get("data"), dict) else {})
-        # #endregion
-    return Response(status_code=204)
 
 
 @local_app.post("/local/listen")
