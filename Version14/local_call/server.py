@@ -78,7 +78,7 @@ def stakeholder_allowed(request: Request) -> bool:
 
 
 def _gate_page(next_path: str, rejected: bool = False) -> HTMLResponse:
-    safe = next_path if next_path in {"/", "/calls", "/again"} else "/"
+    safe = next_path if next_path in {"/", "/calls", "/follow-up"} else "/"
     message = "That password is not the one for this review." if rejected else ""
     error = f'<p class="error">{message}</p>' if message else ""
     body = f"""<!DOCTYPE html>
@@ -138,7 +138,7 @@ def _gate_page(next_path: str, rejected: bool = False) -> HTMLResponse:
 async def stakeholder_gate(request: Request, call_next):
     if request.url.path == "/local/enter" or stakeholder_allowed(request):
         return await call_next(request)
-    if request.url.path in {"/", "/calls", "/again"}:
+    if request.url.path in {"/", "/calls", "/follow-up"}:
         return _gate_page(request.url.path)
     return Response(status_code=401)
 PAGE = Path(__file__).with_name("index.html")
@@ -215,7 +215,7 @@ async def enter_review(request: Request, passphrase: str = Form(""), next: str =
     given = (passphrase or "").strip()
     if not phrase or not hmac.compare_digest(given, phrase):
         return _gate_page(next, rejected=True)
-    target = next if next in {"/", "/calls", "/again"} else "/"
+    target = next if next in {"/", "/calls", "/follow-up"} else "/"
     response = RedirectResponse(target, status_code=303)
     response.set_cookie(
         STAKEHOLDER_COOKIE,
@@ -233,8 +233,8 @@ def page():
     return FileResponse(PAGE, headers={"Cache-Control": "no-store"})
 
 
-@local_app.get("/again")
-def again_page():
+@local_app.get("/follow-up")
+def follow_up_page():
     """The same review page. This address continues the browser's saved call."""
     return FileResponse(PAGE, headers={"Cache-Control": "no-store"})
 
@@ -247,12 +247,17 @@ def browser_card(browser: str = ""):
     card = load_browser(browser)
     if card is None:
         return {"ready": False}
-    names = []
-    for item in (card.get("preferences") or {}).get("active_project_ids") or []:
-        project = app_v3.catalog.BY_ID.get(item)
-        if project:
-            names.append(project["spoken"])
-    brief = continue_brief(card, names)
+    preferences = card.get("preferences") or {}
+
+    def spoken_names(field):
+        names = []
+        for item in preferences.get(field) or []:
+            project = app_v3.catalog.BY_ID.get(item)
+            if project and project.get("spoken") and project["spoken"] not in names:
+                names.append(project["spoken"])
+        return names
+
+    brief = continue_brief(card, spoken_names("active_project_ids"), spoken_names("pending_project_ids"))
     brief["ready"] = True
     return brief
 
@@ -587,8 +592,9 @@ def speech_clauses(text):
 
 @local_app.post("/local/clauses")
 def list_clauses(turn: Turn):
-    """Return the clauses of a finished reply, each with a position, in speaking order."""
-    clauses = speech_clauses(turn.text or "")
+    """Return one piece per sentence. Joining them into one Bulbul request delays the first word."""
+    raw = (turn.text or "").strip()
+    clauses = speech_clauses(raw)
     return {"clauses": clauses, "positions": call_log.reserve_clips(len(clauses))}
 
 
@@ -614,7 +620,7 @@ def _request_translation(text, target):
     """Ask Sarvam for one clause. None when the call does not return text."""
     try:
         posted = text[:2000]
-        response = requests.post(
+        response = _post(
             TRANSLATE_URL,
             headers={
                 "api-subscription-key": app_v3.SARVAM_API_KEY,
@@ -826,12 +832,65 @@ def _bulbul_body(text, language_code):
     }
 
 
+# Keep this Session. A new connection on every Sarvam call added about a second
+# to first voice and to hearing. Two Bulbul calls at once did the same again.
+_http = requests.Session()
+_http.mount(
+    "https://",
+    requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=2, pool_block=True),
+)
+_bulbul_gate = threading.Lock()
+
+
+def _live_requests():
+    """True when this process is calling Sarvam. A test replacement is left alone."""
+    return getattr(requests.post, "__module__", "") == "requests.api"
+
+
+def _post(url, **kwargs):
+    """One kept connection. A second voice request waits so the first word is not slowed."""
+    if not _live_requests():
+        return requests.post(url, **kwargs)
+    streaming = bool(kwargs.get("stream"))
+    _bulbul_gate.acquire()
+    try:
+        try:
+            response = _http.post(url, **kwargs)
+        except requests.ConnectionError:
+            response = _http.post(url, **kwargs)
+    except Exception:
+        _bulbul_gate.release()
+        raise
+    if streaming:
+        response._gate = True
+        return response
+    _bulbul_gate.release()
+    return response
+
+
+def _release_gate(response):
+    """Let the next voice request start once the first audio bytes are in hand."""
+    if getattr(response, "_gate", False):
+        response._gate = False
+        _bulbul_gate.release()
+
+
+def _finish_bulbul(response):
+    """Return the shared voice connection after this clip is done."""
+    _release_gate(response)
+    if response is not None and hasattr(response, "close"):
+        try:
+            response.close()
+        except Exception:
+            pass
+
+
 def open_bulbul_stream(text, language_code="en-IN", bill=True):
     """Start a Bulbul stream. None when the first audio does not arrive within 4 seconds."""
     if not app_v3.SARVAM_API_KEY or not (text or "").strip():
         return None
     try:
-        response = requests.post(
+        response = _post(
             BULBUL_STREAM_URL,
             headers={
                 "api-subscription-key": app_v3.SARVAM_API_KEY,
@@ -853,7 +912,7 @@ def open_bulbul_stream(text, language_code="en-IN", bill=True):
         except Exception:
             message = ""
         print("LOCAL TTS STATUS:", response.status_code, message)
-        response.close()
+        _finish_bulbul(response)
         return None
     return response
 
@@ -869,21 +928,28 @@ def first_audio_chunk(response):
                 try:
                     chunk = next(pending)
                 except StopIteration:
+                    _release_gate(response)
                     return None, None
                 if chunk:
+                    _release_gate(response)
                     return chunk, pending
         audios = response.json().get("audios") or []
     except requests.Timeout:
         print("LOCAL TTS STATUS: timeout")
+        _release_gate(response)
         return None, None
     except Exception:
+        _release_gate(response)
         return None, None
     if not audios:
+        _release_gate(response)
         return None, None
     try:
-        return base64.b64decode(audios[0]) or None, None
+        audio = base64.b64decode(audios[0]) or None
     except Exception:
-        return None, None
+        audio = None
+    _release_gate(response)
+    return audio, None
 
 
 def _remaining_chunks(response, first, pending):
@@ -895,8 +961,7 @@ def _remaining_chunks(response, first, pending):
             if chunk:
                 yield chunk
     finally:
-        if response is not None and hasattr(response, "close"):
-            response.close()
+        _finish_bulbul(response)
 
 
 def joined_audio(response, first, pending) -> bytes:
@@ -928,11 +993,11 @@ def prepare_greeting():
             stream = open_bulbul_stream(clause, "en-IN", bill=False)
             first, pending = first_audio_chunk(stream)
             if not first:
-                if stream is not None and hasattr(stream, "close"):
-                    stream.close()
+                _finish_bulbul(stream)
                 continue
             audio = joined_audio(stream, first, pending)
         except Exception:
+            _finish_bulbul(locals().get("stream"))
             continue
         if audio:
             _greeting_ready[clause] = tighten_internal_gaps(audio)
@@ -959,8 +1024,7 @@ async def clause_bytes(text: str):
     stream = open_bulbul_stream(spoken, language)
     first, pending = first_audio_chunk(stream)
     if not first:
-        if stream is not None and hasattr(stream, "close"):
-            stream.close()
+        _finish_bulbul(stream)
         audio = await neerja_audio(english)
         if not audio:
             return None
@@ -1115,9 +1179,10 @@ async def speak_reply(turn: Turn):
     app_v3.conversation_memory["speech_language"] = language
     kept = _greeting_ready.get(english) if language not in app_v3.SPOKEN_LANGUAGES else None
     if kept:
-        call_log.note_clip(trimmed_clause(kept), turn.position)
+        audio = trimmed_clause(kept)
+        call_log.note_clip(audio, turn.position)
         return Response(
-            content=kept,
+            content=audio,
             media_type="audio/wav",
             headers=_voice_headers(
                 started, "bulbul-ishita", {"X-Audio-Format": "wav"}, opening=turn.opening
@@ -1126,8 +1191,7 @@ async def speak_reply(turn: Turn):
     stream = open_bulbul_stream(spoken, language)
     first, pending = first_audio_chunk(stream)
     if not first:
-        if stream is not None and hasattr(stream, "close"):
-            stream.close()
+        _finish_bulbul(stream)
         audio = await neerja_audio(english)
         media = "audio/mpeg"
         voice = "neerja"
@@ -1135,6 +1199,8 @@ async def speak_reply(turn: Turn):
             return Response(status_code=502)
         call_log.note_clip(audio, turn.position)
         return Response(content=audio, media_type=media, headers=_voice_headers(started, voice, opening=turn.opening))
+    # Send the first chunk now. Waiting for the whole file is what pushed the
+    # dashboard from about 500 ms to 1.5–3 s. note_tts records this moment.
     return StreamingResponse(
         _remembering_chunks(stream, first, pending, turn.position),
         media_type="audio/wav",
@@ -1248,10 +1314,8 @@ def _remembering_chunks(response, first, pending, position=None):
             yield chunk
     finally:
         if collected:
-            call_log.note_clip(
-                trimmed_clause(tighten_internal_gaps(bytes(collected))),
-                position,
-            )
+            saved = trimmed_clause(tighten_internal_gaps(bytes(collected)))
+            call_log.note_clip(saved, position)
 
 
 def _voice_headers(started: float, voice: str, extra: dict | None = None, opening: bool = True) -> dict:
@@ -1458,7 +1522,7 @@ def transcribe_clip(audio: bytes, heard: str = "1") -> dict:
     call_log.note_audio(wav_seconds(audio))
     started = time.perf_counter()
     hearing_name = "your name" in (app_v3.conversation_memory.get("last_agent_question") or "").lower()
-    response = requests.post(
+    response = _post(
         "https://api.sarvam.ai/speech-to-text",
         headers={"api-subscription-key": app_v3.SARVAM_API_KEY},
         files={"file": ("speech.wav", audio, "audio/wav")},

@@ -37,6 +37,42 @@
     .lead { font-size: 1.12rem; margin-bottom: 0.7rem; }
     .about { color: #5c564e; margin: 0 0 0.95rem; }
     .quiet { margin: 0 0 1.6rem; font-size: 0.92rem; }
+    .saved {
+      margin: 0 0 1.05rem;
+      padding: 0.95rem 1rem 0.35rem;
+      background: #f7f4ee;
+      border: 1px solid #efe6d6;
+      border-radius: 18px;
+    }
+    .saved h2 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 1.2rem;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      margin: 0 0 0.8rem;
+    }
+    .saved dl {
+      display: grid;
+      grid-template-columns: 9.2rem 1fr;
+      gap: 0.15rem 0.85rem;
+      margin: 0;
+    }
+    .saved dt {
+      margin: 0;
+      padding-top: 0.15rem;
+      color: #8a8174;
+      font-size: 0.72rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    .saved dd {
+      margin: 0 0 0.55rem;
+      line-height: 1.4;
+    }
+    @media (max-width: 560px) {
+      .saved dl { grid-template-columns: 1fr; gap: 0; }
+      .saved dd { margin-bottom: 0.7rem; }
+    }
     a { color: #1b4332; }
     .stage {
       background: #fff;
@@ -131,6 +167,10 @@
     <p class="about">The calling agent initiates an outbound call, asks which part of Bengaluru the customer is considering and a few other qualification questions, proposes the projects that align with the customer's interest and answers about the project details that the customer asks, and also offers a site visit.</p>
     <p class="quiet"><a href="/calls">Call dashboard</a></p>
     <section class="stage">
+    <section id="saved-call" class="saved" hidden>
+      <h2 id="saved-title">Saved for this follow-up</h2>
+      <dl id="saved-facts"></dl>
+    </section>
     <div class="controls">
       <button id="start" type="button">Start call</button>
       <button id="done" type="button" disabled>Done speaking</button>
@@ -146,7 +186,7 @@
     </section>
   </main>
   <script>
-    const continuing = location.pathname === "/again";
+    const continuing = location.pathname === "/follow-up";
     const continueNote = document.getElementById("continue-note");
     const startBtn = document.getElementById("start");
     const doneBtn = document.getElementById("done");
@@ -540,6 +580,101 @@
       return Math.min(buffer.duration, seconds);
     }
 
+    function playWavStream(clip, ctx, audio, finish, giveUp, session, armDeadline) {
+      const reader = clip.stream.getReader();
+      audio._reader = reader;
+      let pending = new Uint8Array(0);
+      let dataStart = -1;
+      let rate = 22050;
+      let nextAt = 0;
+      let started = false;
+      let reading = true;
+      const sources = [];
+      audio._sources = sources;
+      const concat = (left, right) => {
+        const merged = new Uint8Array(left.length + right.length);
+        merged.set(left, 0);
+        merged.set(right, left.length);
+        return merged;
+      };
+      const findData = () => {
+        if (pending.length < 44) return false;
+        const view = new DataView(pending.buffer, pending.byteOffset, pending.length);
+        if (view.getUint32(0, true) !== 0x46464952) return false;
+        let offset = 12;
+        while (offset + 8 <= pending.length) {
+          const kind = view.getUint32(offset, false);
+          const size = view.getUint32(offset + 4, true);
+          if (kind === 0x666d7420 && offset + 24 <= pending.length) rate = view.getUint32(offset + 12, true) || rate;
+          if (kind === 0x64617461) {
+            dataStart = offset + 8;
+            return true;
+          }
+          if (size === 0xFFFFFFFF || offset + 8 + size > pending.length) return false;
+          offset += 8 + size + (size % 2);
+        }
+        return false;
+      };
+      const schedule = (bytes) => {
+        const count = bytes.length - (bytes.length % 2);
+        if (count < 2 || audio._stop) return;
+        const view = new DataView(bytes.buffer, bytes.byteOffset, count);
+        const floats = new Float32Array(count / 2);
+        for (let index = 0; index < floats.length; index += 1) floats[index] = view.getInt16(index * 2, true) / 32768;
+        const buffer = ctx.createBuffer(1, floats.length, rate);
+        buffer.getChannelData(0).set(floats);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        const when = Math.max(ctx.currentTime + 0.03, nextAt || 0);
+        source.start(when);
+        nextAt = when + buffer.duration;
+        sources.push(source);
+        audio._source = source;
+        source.onended = () => {
+          if (reading || source !== sources[sources.length - 1]) return;
+          audio.ended = true;
+          audio.paused = true;
+          finish(audio._stop ? "interrupted" : "finished");
+        };
+        if (started) return;
+        started = true;
+        audio.paused = false;
+        greetingAudible = true;
+        callHeard = true;
+        armBargeIn(session);
+      };
+      const pump = async () => {
+        try {
+          const resumed = ctx.resume();
+          if (resumed && resumed.then) await resumed;
+          while (!audio._stop) {
+            const read = await reader.read();
+            if (read.value && read.value.length) pending = concat(pending, read.value);
+            if (dataStart < 0 && findData()) pending = pending.slice(dataStart);
+            if (dataStart >= 0 && pending.length >= 2) {
+              const even = pending.length - (pending.length % 2);
+              const piece = pending.slice(0, even);
+              pending = pending.slice(even);
+              schedule(piece);
+            }
+            if (read.done) {
+              reading = false;
+              if (!started) {
+                giveUp();
+                return;
+              }
+              armDeadline(Math.max(4000, (nextAt - ctx.currentTime + 1) * 1000));
+              return;
+            }
+          }
+        } catch (error) {
+          if (!audio._stop) giveUp();
+        }
+      };
+      pump();
+    }
+
     function playClip(line, clip) {
       return new Promise((resolve) => {
         let settled = false;
@@ -587,7 +722,7 @@
           finish("failed");
         };
         const ctx = voiceCtx || unlockVoice();
-        if (!ctx || !clip.blob) {
+        if (!ctx || (!clip.blob && !clip.stream)) {
           giveUp();
           return;
         }
@@ -595,10 +730,17 @@
           if (clipTimer) clearTimeout(clipTimer);
           clipTimer = setTimeout(() => {
             try { if (audio._source) audio._source.stop(); } catch (error) {}
+            (audio._sources || []).forEach((source) => {
+              try { source.stop(); } catch (error) {}
+            });
             finish("finished");
           }, ms);
         };
-        armDeadline(15000);
+        armDeadline(20000);
+        if (clip.stream) {
+          playWavStream(clip, ctx, audio, finish, giveUp, session, armDeadline);
+          return;
+        }
         clip.blob.arrayBuffer().then((bytes) => ctx.decodeAudioData(playableWav(bytes))).then((buffer) => {
           if (settled) return;
           if (!active || audio._stop) {
@@ -721,6 +863,15 @@
         const marked = (response.headers.get("X-Audio-Format") || "").toLowerCase();
         if (marked && marked !== "wav" && marked !== "mp3") {
           throw new Error("The voice did not speak.");
+        }
+        const markedWav = marked === "wav" || (!marked && (response.headers.get("Content-Type") || "").includes("wav"));
+        // A streamed WAV has no length. Play the first bytes. blob() waits for the whole file.
+        if (markedWav && response.body && !response.headers.get("Content-Length")) {
+          if (job.stopped || playback !== job) {
+            response.body.cancel();
+            return null;
+          }
+          return { audio: null, stream: response.body };
         }
         const blob = await response.blob();
         const url = URL.createObjectURL(blob);
@@ -1143,7 +1294,8 @@
         gapBuffers: 0,
         interruptNeeded: Math.max(3, Math.round(1 / frameSeconds)),
         leadBuffers: Math.max(1, Math.round(0.15 / frameSeconds)),
-        quietNeeded: Math.max(12, Math.round(1.6 / frameSeconds)),
+        // 0.75 s of quiet ends the turn. 1.6 s was a long gap before hearing started.
+        quietNeeded: Math.max(6, Math.round(0.75 / frameSeconds)),
         maxTimer: 0, phase, onInterrupt: null, speechHeld: false,
         ignoreUntil: phase === "customer" ? performance.now() + 400 : 0
       };
@@ -1464,15 +1616,42 @@
       return id;
     }
 
+    function showSaved(data) {
+      const card = document.getElementById("saved-call");
+      const title = document.getElementById("saved-title");
+      const list = document.getElementById("saved-facts");
+      const facts = data && data.facts;
+      if (!continuing || !facts || !facts.length) {
+        card.hidden = true;
+        list.replaceChildren();
+        return;
+      }
+      title.textContent = data.finished
+        ? "Saved from the earlier call"
+        : "Saved for this follow-up";
+      list.replaceChildren();
+      facts.forEach((fact) => {
+        const term = document.createElement("dt");
+        const value = document.createElement("dd");
+        term.textContent = fact.label || "";
+        value.textContent = fact.value || "";
+        list.append(term, value);
+      });
+      card.hidden = false;
+    }
+
     async function showContinue() {
       if (!continuing) return;
       const response = await fetch("/local/browser?browser=" + encodeURIComponent(callerId()));
       const data = await response.json();
+      showSaved(data);
       continueNote.hidden = false;
       if (data.ready && data.finished) {
         startBtn.disabled = true;
         startBtn.hidden = true;
-        continueNote.textContent = data.detail;
+        doneBtn.hidden = true;
+        hangupBtn.hidden = true;
+        continueNote.hidden = true;
         return;
       }
       startBtn.hidden = false;
@@ -1484,7 +1663,7 @@
       }
       startBtn.disabled = false;
       startBtn.textContent = data.label;
-      continueNote.textContent = data.detail;
+      continueNote.hidden = true;
     }
 
     async function endCall(message) {

@@ -1291,6 +1291,7 @@ def generate_response(user_query, intent, brochure_context, top_score):
         spoken = drop_invented_floor_plan(spoken)
         spoken = limit_to_one_question(spoken) if spoken else ""
         spoken = fit_spoken_length(spoken) if spoken else ""
+        spoken = drop_known_purpose_recap(spoken) if spoken else ""
         return spoken or move_on_line()
 
     except Exception as exc:
@@ -1608,6 +1609,22 @@ def refuses_details(text):
         r"\b(don'?t need|do not need|no need|not need|don'?t want|do not want)"
         r".{0,24}\bdetails\b|\bno details\b",
         (text or "").lower(),
+    ) is not None
+
+
+def not_ready_for_the_visit(text):
+    """'Not now' puts the visit off. It is not a refusal of the project."""
+    low = re.sub(r"[^a-z'\s]", " ", (text or "").lower())
+    low = re.sub(r"\s+", " ", low).strip()
+    if is_not_interested(low) or "no thanks" in low or "not interested" in low:
+        return False
+    if low in {"not now", "no not now", "not yet", "no not yet"}:
+        return True
+    if needs_time(text):
+        return True
+    return re.search(
+        r"\b(?:still\s+)?need(?:s)?(?:\s+(?:more|some|a little|a bit))?\s+time\b",
+        low,
     ) is not None
 
 
@@ -2650,6 +2667,21 @@ def _facts_are_written(sentence, source):
         return False
     blob = (source or "").lower()
     return all(item in blob for item in needed)
+
+
+def drop_known_purpose_recap(answer):
+    """A size or fact answer should not add 'Got it, Name' or restate the purpose."""
+    kept = []
+    for sentence in split_sentences(answer or ""):
+        low = sentence.lower().strip()
+        if re.match(r"^got it\b", low):
+            continue
+        if re.search(r"\b(since you are|you are looking at this|you're looking at this)\b", low) and re.search(
+            r"\b(own use|investment)\b", low
+        ):
+            continue
+        kept.append(sentence)
+    return " ".join(kept).strip()
 
 
 def keep_written_facts(answer, source):
@@ -4387,6 +4419,17 @@ def _has_catalog_detail(text):
     return catalog.undecided(text)
 
 
+def _split_glued_introduction(text):
+    """'I'm Raksha' can arrive as the one word Amraksha. A short Am-name stays whole."""
+    cleaned = re.sub(r"[^A-Za-z]", "", text or "")
+    if " " in re.sub(r"[^A-Za-z']", " ", text or "").strip():
+        return text
+    match = re.fullmatch(r"[Aa]m([a-z]{6,})", cleaned)
+    if not match:
+        return text
+    return f"I'm {match.group(1).capitalize()}"
+
+
 def _customer_name_from(text):
     """One to three name words. A place or a project is left for the catalog."""
     raw = re.sub(r"[^A-Za-z'\s]", " ", text or "")
@@ -4451,9 +4494,10 @@ def _name_needs_another_ask(user_text, name):
 
 def _finish_name_turn(user_text):
     """Store a name once, then speak the catalog line that the greeting yes already earned."""
+    heard = _split_glued_introduction(user_text)
     name = ""
-    if not _declines_the_name(user_text) and not _bare_yes(user_text):
-        name = _customer_name_from(user_text)
+    if not _declines_the_name(heard) and not _bare_yes(heard):
+        name = _customer_name_from(heard)
     if _name_needs_another_ask(user_text, name) and not conversation_memory.get("name_reasked"):
         conversation_memory["name_reasked"] = True
         return Response(
@@ -5677,6 +5721,12 @@ def opening_line():
             f"{lead} Last time you agreed to visit {target}. "
             "Is now a good time to fix the date and time?"
         )
+    if outcome == "Not ready":
+        discussed = project or "the project"
+        return (
+            f"{lead} Last time we had discussed {discussed}. "
+            "Is now a good time to continue?"
+        )
     if outcome == "Clear no":
         return f"{lead} Last time you preferred not to go ahead. Is now a good time to continue?"
     if outcome == "Will check and confirm later":
@@ -5714,6 +5764,19 @@ def _resume_line():
         target = project or "the project"
         conversation_memory["stage"] = "closed"
         return f"Your visit to {target} is already noted{_noted_when()}. Have a good day."
+    if outcome == "Not ready":
+        target = project or "the project"
+        if not conversation_memory.get("active_project_ids"):
+            conversation_memory["active_project_ids"] = list(
+                conversation_memory.get("pending_project_ids") or []
+            )
+        conversation_memory["stage"] = "propose_slot"
+        conversation_memory["visit_offered"] = True
+        conversation_memory["catalog_done"] = True
+        return (
+            f"Last time you were not yet ready for the visit. "
+            f"Is this a good time for you to visit {target}?"
+        )
     if outcome == "Clear no":
         conversation_memory["stage"] = "closed"
         return "Last time you preferred not to go ahead. I will leave it there. Have a good day."
@@ -5901,6 +5964,9 @@ def polite_stop(user_text):
     on_visit = conversation_memory.get("stage") in (
         "propose_slot", "visit_day", "visit_pick_slot",
     )
+    if on_visit and not_ready_for_the_visit(user_text):
+        _remember_visit(user_text, "Not ready")
+        return advisor_followup_twiml()
     if on_visit and (
         defers_the_visit(user_text)
         or has_not_finalized(user_text)
@@ -5909,7 +5975,7 @@ def polite_stop(user_text):
     ):
         if defers_the_visit(user_text):
             _remember_visit(user_text, "Will check and confirm later")
-        elif is_clear_negative(user_text):
+        elif is_clear_negative(user_text) and conversation_memory.get("visit_outcome") != "Not ready":
             _remember_visit(user_text, "Clear no")
         return advisor_followup_twiml()
     return None

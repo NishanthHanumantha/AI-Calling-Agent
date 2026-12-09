@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 CUSTOMERS = Path(__file__).resolve().parent / "runs" / "customers"
@@ -177,7 +178,125 @@ def save_browser(
     return path
 
 
-def continue_brief(card: dict, project_names=None) -> dict:
+def _blank(value, missing="Not discussed"):
+    text = str(value or "").strip()
+    return text or missing
+
+
+def _configuration(preferences: dict) -> str:
+    named = str(preferences.get("customer_configuration") or "").strip()
+    if named:
+        return named
+    bedrooms = preferences.get("customer_bedrooms")
+    if isinstance(bedrooms, bool) or not isinstance(bedrooms, (int, float)):
+        return "Not discussed"
+    count = int(bedrooms) if float(bedrooms).is_integer() else bedrooms
+    if preferences.get("wants_plot"):
+        return f"{count} BHK plot"
+    return f"{count} BHK"
+
+
+def _purpose(preferences: dict) -> str:
+    purpose = str(preferences.get("customer_purpose") or "").strip().lower()
+    if purpose == "live":
+        return "Own use"
+    if purpose == "investment":
+        return "Investment"
+    if purpose:
+        return purpose[:1].upper() + purpose[1:]
+    return "Not discussed"
+
+
+def _budget(preferences: dict) -> str:
+    ceiling = preferences.get("price_ceiling")
+    if isinstance(ceiling, bool) or not isinstance(ceiling, (int, float)) or ceiling <= 0:
+        return ""
+    amount = int(ceiling) if float(ceiling).is_integer() else ceiling
+    strict = " or under" if preferences.get("price_strict") else ""
+    return f"{amount} crore{strict}"
+
+
+def _language(preferences: dict) -> str:
+    code = str(preferences.get("customer_language") or "").strip()
+    names = {
+        "en-IN": "English",
+        "hi-IN": "Hindi",
+        "kn-IN": "Kannada",
+        "ta-IN": "Tamil",
+        "te-IN": "Telugu",
+        "ml-IN": "Malayalam",
+    }
+    if code in names and code != "en-IN":
+        return names[code]
+    if preferences.get("language_explicit") and code == "en-IN":
+        return "English"
+    return ""
+
+
+def _when(card: dict) -> str:
+    """The saved call time in IST, from the clock or the call id."""
+    raw = str((card or {}).get("started_at") or "").strip()
+    moment = None
+    if raw:
+        try:
+            moment = datetime.fromisoformat(raw)
+        except ValueError:
+            moment = None
+    if moment is None:
+        call_id = str((card or {}).get("last_call_id") or "")
+        matched = re.match(r"(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z", call_id)
+        if matched:
+            moment = datetime(
+                *(int(part) for part in matched.groups()),
+                tzinfo=timezone.utc,
+            )
+    if moment is None:
+        return ""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    local = moment.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    hour = int(local.strftime("%I"))
+    return f"{local.day} {local.strftime('%b %Y')}, {hour}:{local.strftime('%M %p')}"
+
+
+def saved_facts(card: dict, project_names=None, pending_names=None) -> list:
+    """The details the next call will use. Empty qualification stays visible."""
+    preferences = (card or {}).get("preferences") or {}
+    calls = int((card or {}).get("calls") or 0)
+    nxt = calls + 1
+    word = _CALL_WORDS.get(nxt, f"Call {nxt}")
+    facts = []
+    name = (preferences.get("customer_name") or "").strip()
+    if name:
+        facts.append({"label": "Customer", "value": name})
+    facts.append({
+        "label": "Calls saved",
+        "value": f"{calls} saved. This follow-up is the {word.lower()} call.",
+    })
+    when = _when(card)
+    if when:
+        facts.append({"label": "Last call", "value": when})
+    language = _language(preferences)
+    if language:
+        facts.append({"label": "Language", "value": language})
+    facts.append({"label": "Part of Bengaluru", "value": _blank(preferences.get("customer_part"))})
+    facts.append({"label": "Location", "value": _blank(preferences.get("customer_place"))})
+    facts.append({"label": "Configuration", "value": _configuration(preferences)})
+    if preferences.get("wants_plot") and "plot" not in facts[-1]["value"].lower():
+        facts.append({"label": "Plot", "value": "Looking for a plot"})
+    facts.append({"label": "Purpose", "value": _purpose(preferences)})
+    budget = _budget(preferences)
+    if budget:
+        facts.append({"label": "Budget", "value": budget})
+    projects = [spoken for spoken in (project_names or []) if spoken]
+    facts.append({"label": "Project", "value": ", ".join(projects) if projects else "Not discussed"})
+    pending = [spoken for spoken in (pending_names or []) if spoken and spoken not in projects]
+    if pending:
+        facts.append({"label": "Still to discuss", "value": ", ".join(pending)})
+    return facts
+
+
+def continue_brief(card: dict, project_names=None, pending_names=None) -> dict:
     """The continue button for the next call on this browser."""
     preferences = (card or {}).get("preferences") or {}
     name = (preferences.get("customer_name") or "").strip()
@@ -202,10 +321,16 @@ def continue_brief(card: dict, project_names=None) -> dict:
         project = next((spoken for spoken in (project_names or []) if spoken), "")
         target = f" to {project}" if project else ""
         detail = f"A visit{target} is already arranged for {day}, {slot}."
+        facts = saved_facts(card, project_names, pending_names)
+        facts.append({"label": "Site visit", "value": detail})
+        callback = (preferences.get("callback_when") or "").strip()
+        if callback:
+            facts.append({"label": "Callback", "value": callback})
         return {
             "name": name,
             "label": "",
             "detail": detail,
+            "facts": facts,
             "next_call": number,
             "finished": True,
         }
@@ -215,13 +340,21 @@ def continue_brief(card: dict, project_names=None) -> dict:
         visit = "A clear no to the visit was saved."
     elif outcome == "Will check and confirm later":
         visit = "Will check and confirm later was saved."
+    elif outcome == "Not ready":
+        visit = "Not ready for the visit yet."
     else:
         visit = "The visit was not discussed."
     detail = f"{', '.join(place)}. {visit}" if place else visit
+    facts = saved_facts(card, project_names, pending_names)
+    facts.append({"label": "Site visit", "value": visit})
+    callback = (preferences.get("callback_when") or "").strip()
+    if callback:
+        facts.append({"label": "Callback", "value": callback})
     return {
         "name": name,
         "label": label,
         "detail": detail,
+        "facts": facts,
         "next_call": number,
         "finished": False,
     }

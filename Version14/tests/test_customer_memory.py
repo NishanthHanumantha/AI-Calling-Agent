@@ -327,6 +327,15 @@ def test_a_browser_keeps_the_first_greeting_and_continues_by_name(tmp_path, monk
     assert brief["detail"] == (
         "South Bengaluru, Banashankari, SOBHA Valley View. The visit was not discussed."
     )
+    shown = {item["label"]: item["value"] for item in brief["facts"]}
+    assert shown["Customer"] == "Anudeep"
+    assert shown["Part of Bengaluru"] == "South"
+    assert shown["Location"] == "Banashankari"
+    assert shown["Project"] == "SOBHA Valley View"
+    assert shown["Configuration"] == "Not discussed"
+    assert shown["Purpose"] == "Not discussed"
+    assert shown["Site visit"] == "The visit was not discussed."
+    assert shown["Last call"] == "8 Dec 2026, 10:30 AM"
     assert app_v3.begin_browser_call(token, fresh=True) == app_v3.FIRST_GREETING
     again = app_v3.begin_browser_call(token, fresh=False)
     assert again.startswith("Hi Anudeep, this is Sobha Limited calling again.")
@@ -364,12 +373,57 @@ def test_a_booked_visit_is_not_offered_again(tmp_path, monkeypatch):
     assert brief["finished"] is True
     assert brief["label"] == ""
     assert brief["detail"] == "A visit to SOBHA Magnus is already arranged for 12 December, Afternoon."
+    shown = {item["label"]: item["value"] for item in brief["facts"]}
+    assert shown["Site visit"] == brief["detail"]
+    assert shown["Project"] == "SOBHA Magnus"
     line = app_v3.begin_browser_call(token, fresh=False)
     assert "already noted for 12 December at Afternoon" in line
     assert "good time" not in line.lower()
     assert app_v3.conversation_memory["stage"] == "closed"
     assert "<Hangup" in app_v3._start_twiml(line)
     assert app_v3.begin_browser_call(token, fresh=True) == app_v3.FIRST_GREETING
+
+
+def test_the_follow_up_card_lists_configuration_purpose_and_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(customer_memory, "BROWSERS", tmp_path)
+    token = "e" * 32
+    customer_memory.save_browser(
+        token,
+        {
+            "customer_name": "Sudesh",
+            "customer_language": "te-IN",
+            "customer_part": "East",
+            "customer_place": "Whitefield",
+            "customer_purpose": "live",
+            "customer_bedrooms": 2,
+            "wants_plot": False,
+            "price_ceiling": 2,
+            "price_strict": True,
+            "active_project_ids": ["sobha-one-world"],
+            "pending_project_ids": ["sobha-townpark"],
+            "visit_outcome": "Not ready",
+            "callback_when": "tomorrow evening",
+        },
+        [{"customer": "Two BHK for own use.", "reply": "I will call you back."}],
+        "20261209T054045Z",
+    )
+    brief = customer_memory.continue_brief(
+        customer_memory.load_browser(token),
+        ["SOBHA One World"],
+        ["SOBHA Townpark"],
+    )
+    shown = {item["label"]: item["value"] for item in brief["facts"]}
+    assert shown["Configuration"] == "2 BHK"
+    assert shown["Purpose"] == "Own use"
+    assert shown["Budget"] == "2 crore or under"
+    assert shown["Language"] == "Telugu"
+    assert shown["Project"] == "SOBHA One World"
+    assert shown["Still to discuss"] == "SOBHA Townpark"
+    assert shown["Site visit"] == "Not ready for the visit yet."
+    assert shown["Callback"] == "tomorrow evening"
+    assert brief["detail"] == (
+        "East Bengaluru, Whitefield, SOBHA One World. Not ready for the visit yet."
+    )
 
 
 def test_a_fresh_start_begins_the_count_again(tmp_path, monkeypatch):
@@ -389,6 +443,52 @@ def test_a_fresh_start_begins_the_count_again(tmp_path, monkeypatch):
     assert brief["label"] == "Continue Second call as Jitesh"
     customer_memory.save_browser(token, {**memory, "fresh_start": False}, turns, "next")
     assert customer_memory.load_browser(token)["calls"] == 2
+
+
+def test_not_now_on_a_visit_asks_again_next_time():
+    app_v3.conversation_memory.update({
+        "stage": "propose_slot",
+        "visit_offered": True,
+        "returning": True,
+        "customer_name": "Raksha",
+        "active_project_ids": ["sobha-one-world"],
+        "last_agent_question": "Would you like to schedule a site visit to SOBHA One World?",
+    })
+    spoken = _say("No, not now.")
+    assert app_v3.conversation_memory["visit_outcome"] == "Not ready"
+    assert "call you back" in spoken.lower()
+    opening = app_v3.opening_line()
+    assert "discussed SOBHA One World" in opening
+    assert "preferred not to go ahead" not in opening.lower()
+    app_v3.conversation_memory["stage"] = "greeting"
+    resume = app_v3._resume_line()
+    assert "not yet ready for the visit" in resume.lower()
+    assert "SOBHA One World" in resume
+    assert "leave it there" not in resume.lower()
+    assert app_v3.conversation_memory["stage"] == "propose_slot"
+    app_v3.conversation_memory.update({
+        "stage": "propose_slot",
+        "visit_offered": True,
+        "returning": True,
+        "visit_outcome": "Not ready",
+        "customer_name": "Suresh",
+        "active_project_ids": ["sobha-townpark", "sobha-magnus"],
+        "last_agent_question": "Is this a good time for you to visit SOBHA Townpark and SOBHA Magnus?",
+    })
+    held = _say("Uh no, I still need time.")
+    assert app_v3.conversation_memory["visit_outcome"] == "Not ready"
+    assert "call you back" in held.lower()
+    assert "got it" not in held.lower()
+    assert "size" not in held.lower()
+    again = app_v3.opening_line()
+    assert "preferred not to go ahead" not in again.lower()
+    assert "discussed" in again.lower()
+    assert app_v3.drop_known_purpose_recap(
+        "SOBHA Townpark. 4 BHK Grande is 2203 to 2846 sq. ft. "
+        "Got it, Suresh. Since you are looking at this for your own use, both offer 4 BHK residences."
+    ) == "SOBHA Townpark. 4 BHK Grande is 2203 to 2846 sq. ft."
+    assert app_v3._customer_name_from(app_v3._split_glued_introduction("Amraksha.")) == "Raksha"
+    assert app_v3._split_glued_introduction("Amrita.") == "Amrita."
 
 
 def test_a_yes_without_a_date_is_kept():

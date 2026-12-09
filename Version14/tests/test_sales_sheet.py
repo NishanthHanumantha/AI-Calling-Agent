@@ -189,8 +189,9 @@ def test_a_project_refusal_and_a_pause_are_not_visit_answers():
         "visit_offered": True,
         "last_agent_question": "Would you like to schedule a site visit?",
     })
-    _turn("I need some time.")
-    assert app_v3.conversation_memory["visit_outcome"] is None
+    spoken = _turn("I need some time.")
+    assert "call you back" in spoken.lower()
+    assert app_v3.conversation_memory["visit_outcome"] == "Not ready"
 
 
 def test_an_unstored_detail_is_kept_once():

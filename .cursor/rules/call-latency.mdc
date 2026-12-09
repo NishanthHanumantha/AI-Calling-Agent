@@ -1,0 +1,27 @@
+---
+description: Keep the local call's first voice near 500 ms and hearing under about a second
+alwaysApply: true
+---
+
+# Call response time
+
+The dashboard First voice is the wait until the first sentence can play (`tts_ms` in `note_tts`). Hearing is the Saaras call (`stt_ms`). A good call is about 500 ms first voice, with hearing under about a second. Sudesh's call showed the regression: first voice 1.6–2.1 s and hearing 1.8–2.8 s.
+
+When changing `Version14/local_call/server.py` or `Version14/local_call/index.html`:
+
+- Send Bulbul, Saaras, and translation through `_post` and the shared `_http` session. A fresh `requests.post` on every call adds about a second.
+- Let only one Bulbul generation start at a time (`_bulbul_gate`). Two overlapping Bulbul calls doubled first voice from about 0.8 s to 1.6 s. Do not prefetch every sentence at once.
+- Return `StreamingResponse` as soon as `first_audio_chunk` has bytes. Do not wait for the whole WAV, and do not run `tighten_internal_gaps` before the headers. Tightening is for the saved recording only.
+- Keep replies split with `speech_clauses`. One Bulbul request for a whole paragraph delays the first word.
+- On the page, play a WAV that has no `Content-Length` from `response.body` in `playWavStream`. `response.blob()` waits until the file is finished, so the caller hears the dashboard delay.
+- Leave `quietNeeded` at about 0.75 s (`Math.max(6, Math.round(0.75 / frameSeconds))`). The old 1.6 s sat in the gap before hearing started.
+- Keep the startup cache in `prepare_greeting`. Cached lines should stay a few tens of milliseconds.
+
+```python
+# Good: first bytes go out, the shared connection stays
+return StreamingResponse(_remembering_chunks(...), headers=_voice_headers(started, ...))
+
+# Bad: the card waits for the whole file
+audio = joined_audio(stream, first, pending)
+return Response(content=audio)
+```

@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sobha AI Calling Agent — How the call works</title>
+  <style>
+    :root { color-scheme: light; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", sans-serif;
+      color: #1c1915;
+      background:
+        radial-gradient(900px 420px at 50% -12%, #e4eee6 0%, rgba(243, 239, 230, 0) 70%),
+        #f3efe6;
+    }
+    main {
+      max-width: 76rem;
+      margin: 0 auto;
+      padding: 2.6rem 1.25rem 3rem;
+    }
+    .rule { width: 2.4rem; height: 2px; margin: 0 0 1rem; background: #b8956a; }
+    h1 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 2.35rem;
+      font-weight: 500;
+      letter-spacing: -0.03em;
+      line-height: 1.12;
+      margin: 0 0 0.55rem;
+    }
+    .lead { margin: 0 0 1.4rem; max-width: 40rem; color: #3d3832; line-height: 1.5; }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
+      gap: 1.25rem;
+      align-items: start;
+    }
+    .flow {
+      position: sticky;
+      top: 1rem;
+      background: #fff;
+      border: 1px solid #e8e1d4;
+      border-radius: 24px;
+      padding: 1rem 1rem 1.15rem;
+      box-shadow: 0 18px 50px rgba(28, 25, 21, 0.06);
+    }
+    .flow h2 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 1.15rem;
+      font-weight: 500;
+      margin: 0 0 0.85rem;
+    }
+    .split, .ends { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+    .join, .fork { height: 12px; margin: 0 18%; }
+    .join {
+      border: 2px solid #c4b49a;
+      border-top: 0;
+      border-radius: 0 0 12px 12px;
+    }
+    .fork {
+      border: 2px solid #c4b49a;
+      border-bottom: 0;
+      border-radius: 12px 12px 0 0;
+    }
+    .arrow {
+      width: 0;
+      height: 0;
+      margin: 0.15rem auto 0.35rem;
+      border-left: 6px solid transparent;
+      border-right: 6px solid transparent;
+      border-top: 8px solid #b8956a;
+    }
+    button.step {
+      width: 100%;
+      font: 600 0.92rem "Segoe UI", sans-serif;
+      color: #1c1915;
+      background: #f7f4ee;
+      border: 1px solid #e4dccb;
+      border-radius: 14px;
+      padding: 0.7rem 0.55rem;
+      cursor: pointer;
+    }
+    button.step:hover { border-color: #1b4332; }
+    button.step:focus-visible { outline: 2px solid #1b4332; outline-offset: 2px; }
+    button.step[aria-pressed="true"] {
+      background: #1b4332;
+      color: #fff;
+      border-color: #1b4332;
+      box-shadow: 0 8px 18px rgba(27, 67, 50, 0.22);
+    }
+    .detail {
+      background: #fff;
+      border: 1px solid #e8e1d4;
+      border-radius: 24px;
+      padding: 1.25rem 1.3rem 1.4rem;
+      box-shadow: 0 18px 50px rgba(28, 25, 21, 0.06);
+      min-height: 24rem;
+      min-width: 0;
+    }
+    .panel h2 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 1.7rem;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      margin: 0 0 0.7rem;
+    }
+    .panel p { margin: 0 0 0.85rem; line-height: 1.55; }
+    .panel ul { margin: 0 0 0.95rem; padding-left: 1.2rem; }
+    .panel li { margin: 0 0 0.35rem; line-height: 1.5; }
+    .panel li:last-child { margin-bottom: 0; }
+    .code-note { margin: 0 0 0.4rem; }
+    .where {
+      margin: 0 0 0.35rem;
+      color: #8a8174;
+      font-size: 0.75rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      overflow-wrap: anywhere;
+    }
+    .file {
+      margin: 1rem 0 0.35rem;
+      color: #5c564e;
+      font-size: 0.82rem;
+    }
+    pre {
+      margin: 0;
+      background: #1c1915;
+      color: #f6f1e6;
+      border-radius: 16px;
+      padding: 0.9rem 1rem;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 0.8rem;
+      line-height: 1.45;
+    }
+    @media (max-width: 860px) {
+      .layout { grid-template-columns: 1fr; }
+      .flow { position: static; }
+      h1 { font-size: 1.9rem; }
+    }
+  </style>
+</head>
+<body>
+  <!--
+    To add a step, add a button with data-step="the-id" in the flowchart
+    and a section class="panel" id="the-id" in the detail. There is no generator.
+    Change a label by editing the button text.
+  -->
+  <main>
+    <div class="rule"></div>
+    <h1>How the call works</h1>
+    <p class="lead">Click a step. The note and the code that do that job open beside it. The first call and the follow-up both reach the same turn.</p>
+    <div class="layout">
+      <nav class="flow" aria-label="Call process">
+        <h2>The call</h2>
+        <div class="split">
+          <button class="step" type="button" data-step="first-call" aria-pressed="true">First call</button>
+          <button class="step" type="button" data-step="follow-up" aria-pressed="false">Follow-up</button>
+        </div>
+        <div class="join" aria-hidden="true"></div>
+        <div class="arrow" aria-hidden="true"></div>
+        <button class="step" type="button" data-step="listen" aria-pressed="false">Customer speaks</button>
+        <div class="arrow" aria-hidden="true"></div>
+        <button class="step" type="button" data-step="hear" aria-pressed="false">Hearing</button>
+        <div class="arrow" aria-hidden="true"></div>
+        <button class="step" type="button" data-step="turn" aria-pressed="false">One turn</button>
+        <div class="arrow" aria-hidden="true"></div>
+        <button class="step" type="button" data-step="greeting" aria-pressed="false">Greeting</button>
+        <div class="arrow" aria-hidden="true"></div>
+        <button class="step" type="button" data-step="qualify" aria-pressed="false">Qualification</button>
+        <div class="arrow" aria-hidden="true"></div>
+        <button class="step" type="button" data-step="project" aria-pressed="false">Project choice</button>
+        <div class="arrow" aria-hidden="true"></div>
+        <button class="step" type="button" data-step="answer" aria-pressed="false">Script or model</button>
+        <div class="arrow" aria-hidden="true"></div>
+        <button class="step" type="button" data-step="visit" aria-pressed="false">Site visit</button>
+        <div class="arrow" aria-hidden="true"></div>
+        <button class="step" type="button" data-step="speak" aria-pressed="false">Agent speaks</button>
+        <div class="arrow" aria-hidden="true"></div>
+        <button class="step" type="button" data-step="save" aria-pressed="false">Save the call</button>
+        <div class="fork" aria-hidden="true"></div>
+        <div class="ends">
+          <button class="step" type="button" data-step="dashboard" aria-pressed="false">Dashboard</button>
+          <button class="step" type="button" data-step="score" aria-pressed="false">Score</button>
+        </div>
+      </nav>
+      <article class="detail">
+        <section class="panel" id="first-call">
+          <p class="where">index.html · start_call · begin_browser_call</p>
+          <h2>First call</h2>
+                    <ul>
+            <li>Start call on the first page sends this browser with a fresh greeting.</li>
+            <li>A saved card is not loaded, so the caller hears today's opening line and is asked if this is a good time.</li>
+          </ul>
+          <p class="file">local_call/index.html</p>
+          <p class="code-note">Start call sends this browser as a new call.</p>
+          <pre>await agentTurn("/local/start", { browser: callerId(), fresh: !continuing });</pre>
+          <p class="file">local_call/server.py · start_call</p>
+          <p class="code-note">With no phone number, the review page starts that browser call and keeps it fresh.</p>
+          <pre>if browser and not number:
+    payload = payload_from(await app_v3.voice_browser(browser, fresh=start.fresh))</pre>
+          <p class="file">app_v3.py · begin_browser_call and opening_line</p>
+          <p class="code-note">A fresh call clears the previous memory and speaks today's opening. A saved card is loaded only when the call is not fresh.</p>
+          <pre>def begin_browser_call(token: str, fresh: bool = False):
+    reset_memory()
+    conversation_memory["browser_id"] = browser_key(token)
+    conversation_memory["fresh_start"] = bool(fresh)
+    if fresh:
+        return opening_line()
+    card = load_browser(token)
+    if card:
+        _apply_customer_card(card)
+    return opening_line()
+
+def opening_line():
+    if not conversation_memory.get("returning"):
+        return FIRST_GREETING</pre>
+        </section>
+
+        <section class="panel" id="follow-up" hidden>
+          <p class="where">showContinue · continue_brief · begin_browser_call</p>
+          <h2>Follow-up</h2>
+                    <ul>
+            <li>The follow-up page reads the card saved in this browser.</li>
+            <li>The button reads Continue Second call as, then the customer's name.</li>
+            <li>A later visit reads Third, Fourth, and so on.</li>
+            <li>A clear yes with a day and a slot hides that button.</li>
+            <li>Start call on this page is not fresh, so the saved card is loaded and the opening continues by name.</li>
+          </ul>
+          <p class="file">local_call/customer_memory.py · continue_brief</p>
+          <p class="code-note">The label uses the saved name and the next call number. The button is hidden only when a visit already has a clear yes, a day, and a time.</p>
+          <pre>def continue_brief(card: dict, project_names=None, pending_names=None) -> dict:
+    """The continue button for the next call on this browser."""
+    preferences = (card or {}).get("preferences") or {}
+    name = (preferences.get("customer_name") or "").strip()
+    number = int((card or {}).get("calls") or 0) + 1
+    word = _CALL_WORDS.get(number, f"Call {number}")
+    label = f"Continue {word} call as {name}" if name else f"Continue {word} call"
+    outcome = preferences.get("visit_outcome")
+    day = (preferences.get("visit_day") or "").strip()
+    slot = (preferences.get("selected_slot") or "").strip()
+    finished = outcome == "Clear yes" and bool(day) and bool(slot)</pre>
+          <p class="file">app_v3.py · opening_line, when the caller is returning</p>
+          <p class="code-note">A new caller hears the first greeting. A returning caller is greeted by name, and an arranged visit ends the call.</p>
+          <pre>if not conversation_memory.get("returning"):
+    return FIRST_GREETING
+name = (conversation_memory.get("customer_name") or "").strip()
+lead = f"Hi {name}, this is Sobha Limited calling again." if name else (
+    "Hi, this is Sobha Limited calling again."
+)
+if outcome == "Clear yes" and _visit_is_arranged():
+    conversation_memory["stage"] = "closed"
+    return (
+        f"{lead} Your visit to {target} is already noted{_noted_when()}. "
+        "Have a good day."
+    )
+if outcome == "Not ready":
+    return (
+        f"{lead} Last time we had discussed {discussed}. "
+        "Is now a good time to continue?"
+    )</pre>
+        </section>
+
+        <section class="panel" id="listen" hidden>
+          <p class="where">index.html · microphone</p>
+          <h2>Customer speaks</h2>
+                    <ul>
+            <li>The page listens on the microphone.</li>
+            <li>About 0.75 seconds of quiet ends the turn and sends the clip.</li>
+            <li>Done speaking sends it at once.</li>
+            <li>The browser speech service is not used.</li>
+          </ul>
+          <p class="file">local_call/index.html</p>
+          <p class="code-note">A short pause sends the recording. Done speaking sends it immediately.</p>
+          <pre>// 0.75 s of quiet ends the turn. 1.6 s was a long gap before hearing started.
+quietNeeded: Math.max(6, Math.round(0.75 / frameSeconds)),
+
+if (capture.quietBuffers >= capture.quietNeeded) takeCustomerTurn();
+
+doneBtn.addEventListener("click", () => {
+  const blob = finishCapture();</pre>
+        </section>
+
+        <section class="panel" id="hear" hidden>
+          <p class="where">server.py · listen · transcribe_clip</p>
+          <h2>Hearing</h2>
+                    <ul>
+            <li>Saaras hears the clip.</li>
+            <li>When the last question asked for the name, the mode is transcribe, so the name stays as spoken.</li>
+            <li>Every other turn is translate, so a reply in another language still matches the English script.</li>
+          </ul>
+          <p class="file">local_call/server.py · transcribe_clip</p>
+          <p class="code-note">A name is kept as spoken. Every other reply is translated into English.</p>
+          <pre>def transcribe_clip(audio: bytes, heard: str = "1") -> dict:
+    """Saaras on one clip. The browser speech service is not used."""
+    hearing_name = "your name" in (app_v3.conversation_memory.get("last_agent_question") or "").lower()
+    response = _post(
+        "https://api.sarvam.ai/speech-to-text",
+        data={
+            "model": "saaras:v4",
+            "mode": "transcribe" if hearing_name else "translate",
+            "language_code": "en-IN" if hearing_name else app_v3.stt_language_code(),
+        },
+    )</pre>
+        </section>
+
+        <section class="panel" id="turn" hidden>
+          <p class="where">app_v3.py · handle_speech · correct_stt</p>
+          <h2>One turn</h2>
+                    <ul>
+            <li>Every reply is corrected for hearing slips before the stage is considered.</li>
+            <li>Two replies can be settled before that: a fact the card does not store, and a request to change language.</li>
+            <li>Then the stage chooses the line.</li>
+          </ul>
+          <p class="file">app_v3.py · handle_speech</p>
+          <p class="code-note">The words are corrected before the stage chooses a line. An empty recording does not move the call.</p>
+          <pre>async def handle_speech(request, SpeechResult=""):
+    """Greeting, then qualify, answer, the visit, and closed."""
+    raw_text = (SpeechResult or "").strip()
+    stage = conversation_memory.get("stage", "greeting")
+    if not raw_text:
+        return empty_speech_fallback(stage)
+    user_text = correct_stt(raw_text, stage=stage)
+    note_requested_language(user_text)</pre>
+          <p class="file">app_v3.py · correct_stt</p>
+          <p class="code-note">Hearing slips are repaired from the stage and from the question just asked.</p>
+          <pre>def correct_stt(user_text, stage=None):
+    """Fix common speech-to-text errors using the stage."""
+    original = user_text.strip()
+    if not original:
+        return original</pre>
+        </section>
+
+        <section class="panel" id="greeting" hidden>
+          <p class="where">app_v3.py · handle_speech, stage greeting</p>
+          <h2>Greeting</h2>
+                    <ul>
+            <li>A yes moves the stage to qualify and asks for the name.</li>
+            <li>A returning caller hears the resume line instead of that question.</li>
+            <li>A hold waits.</li>
+            <li>A callback asks for a time.</li>
+            <li>A clear no closes with a polite goodbye.</li>
+          </ul>
+          <p class="file">app_v3.py · handle_speech</p>
+          <p class="code-note">A yes asks the name, or continues a returning call. A hold waits, a callback asks for a time, and a clear no closes.</p>
+          <pre>if stage == "greeting":
+    if wants_a_callback(user_text):
+        return ask_or_confirm_callback(user_text)
+    if (
+        is_positive(user_text)
+        or available_to_talk(user_text)
+        or agrees_to_talk_now(user_text)
+        or is_script_acknowledgement(user_text)
+        or catalog.project_named_in(user_text)
+    ):
+        conversation_memory["stage"] = "qualify"
+        conversation_memory["catalog_flow"] = True
+        if conversation_memory.get("returning"):
+            conversation_memory["awaiting_name"] = False
+            line = _resume_line()
+            return Response(content=qualification_twiml(line), media_type="application/xml")
+        return Response(
+            content=qualification_twiml(NAME_QUESTION),
+            media_type="application/xml",
+        )
+    if is_a_hold(user_text):
+        return hold_twiml()
+    if is_clear_negative(user_text) or greeting_starts_with_no(user_text):
+        if declines_the_project(user_text):
+            return advisor_followup_twiml()
+        conversation_memory["stage"] = "closed"
+        return Response(
+            content=polite_exit_twiml(
+                "Alright, thanks for letting me know. Have a lovely day."
+            ),
+            media_type="application/xml",
+        )</pre>
+        </section>
+
+        <section class="panel" id="qualify" hidden>
+          <p class="where">app_v3.py · handle_speech, stage qualify · _catalog_or_model</p>
+          <h2>Qualification</h2>
+                    <ul>
+            <li>The name is taken first.</li>
+            <li>The catalog then asks the next missing point: part of Bengaluru, configuration, purpose, and place.</li>
+            <li>A sentence the script already understands stays on the script.</li>
+            <li>A sentence it does not own goes to the model.</li>
+          </ul>
+          <p class="file">app_v3.py · handle_speech</p>
+          <p class="code-note">The name is stored first. The catalog then chooses the next question.</p>
+          <pre>if stage == "qualify":
+    if conversation_memory.get("awaiting_name"):
+        return _finish_name_turn(user_text)
+    guided = _catalog_or_model(user_text)
+    if guided:
+        return guided</pre>
+          <p class="file">app_v3.py · _catalog_or_model</p>
+          <p class="code-note">A sentence the script understands uses the written line. A sentence it does not understand goes to the model.</p>
+          <pre>def _catalog_or_model(user_text):
+    """Use the catalog reply. A sentence the script does not own goes to the model."""
+    reply = catalog_reply(user_text)
+    if (
+        reply is None
+        and conversation_memory.get("awaiting_suggestion")
+        and not _script_owns(user_text)
+    ):
+        question = (conversation_memory.get("last_agent_question") or "").strip()
+        return answer_then_ask(user_text, question or catalog.AREA_QUESTION)
+    return route_known(reply)</pre>
+        </section>
+
+        <section class="panel" id="project" hidden>
+          <p class="where">local_call/projects.py · matching_projects</p>
+          <h2>Project choice</h2>
+                    <ul>
+            <li>The catalog keeps the projects that fit what the customer has already said: the part of Bengaluru, the place, the configuration, and the budget.</li>
+            <li>The spoken suggestion comes from that list.</li>
+          </ul>
+          <p class="file">local_call/projects.py · matching_projects</p>
+          <p class="code-note">A project stays on the list only when the part, place, configuration, and budget fit.</p>
+          <pre>def matching_projects(part=None, bedrooms=None, ceiling=None, strict=False, place=None, plots_only=False):
+    chosen = []
+    for project in PROJECTS:
+        if part and project["part"] != part:
+            continue
+        if place and project["place"] != place:
+            continue
+        if plots_only and project["home_type"] != "plot":
+            continue
+        if bedrooms is not None and not _fits_bedrooms(project, bedrooms):
+            continue
+        if ceiling is not None:
+            price = project["price_crore"]
+            if price is None:
+                continue
+            if strict and price >= ceiling:
+                continue
+            if not strict and price > ceiling + 1e-9:
+                continue
+        chosen.append(project)
+    return chosen</pre>
+        </section>
+
+        <section class="panel" id="answer" hidden>
+          <p class="where">app_v3.py · _script_owns · grounded_reply · generate_response</p>
+          <h2>Script or model</h2>
+                    <ul>
+            <li>The script speaks when it already has the line: a yes or no, a part of the city, a configuration, a purpose, or a budget.</li>
+            <li>A project question goes through grounded_reply.</li>
+            <li>Sarvam is called only when that door has no written line.</li>
+            <li>The model is told to answer only the customer's point, to ask at most one question, and not to book a visit.</li>
+          </ul>
+          <p class="file">app_v3.py · _script_owns</p>
+          <p class="code-note">Yes, no, place, project, configuration, purpose, and budget stay on the script.</p>
+          <pre>def _script_owns(user_text):
+    """A recognized catalog answer stays on the script."""
+    if (
+        is_positive(user_text)
+        or is_clear_negative(user_text)
+        or available_to_talk(user_text)
+        or asks_to_call_later(user_text)
+    ):
+        return True
+    if (
+        catalog.part_of_city(user_text)
+        or catalog.place_named(user_text)
+        or catalog.project_named_in(user_text)
+        or catalog.wants_a_plot(user_text)
+    ):
+        return True
+    if extract_configuration(user_text) or is_bare_configuration_word(user_text):
+        return True
+    if is_purpose_statement(user_text) or _skips_catalog_question(user_text):
+        return True
+    return catalog.budget_ceiling(user_text)[0] is not None</pre>
+          <p class="file">app_v3.py · grounded_reply</p>
+          <p class="code-note">A fact on the project card is spoken from the card. The model is called when the card and the written facts do not have the answer.</p>
+          <pre>def grounded_reply(user_text):
+    """One spoken answer from the customer's words. Does not change the stage."""
+    card = reply_from_active_cards(user_text)
+    if card:
+        return card
+    intent = turn_intent(user_text)
+    kind = _strict_fact_question(user_text)
+    if kind and intent != "amenities":
+        return _answer_strict_fact(user_text, kind)
+    brochure_context, top_score = retrieve_context(intent, turn_query(user_text))
+    answer = generate_response(user_text, intent, brochure_context, top_score)
+    return answer</pre>
+          <p class="file">app_v3.py · generate_response</p>
+          <p class="code-note">Sarvam receives the rules and the customer's sentence, and the reply is kept short and close to those facts.</p>
+          <pre>payload = {
+    "model": MODEL,
+    "messages": [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ],
+    "temperature": 0.1,
+    "max_tokens": 180,
+}
+response = requests.post(SARVAM_URL, headers=headers, json=payload, timeout=20)</pre>
+        </section>
+
+        <section class="panel" id="visit" hidden>
+          <p class="where">app_v3.py · offer_the_visit_once · polite_stop · visit_when</p>
+          <h2>Site visit</h2>
+                    <ul>
+            <li>The visit question is spoken once, and the stage becomes propose_slot.</li>
+            <li>A clear yes asks for the day and time.</li>
+            <li>A later answer, Not ready, or a clear no is stored and the call closes.</li>
+            <li>The agent does not book the visit.</li>
+            <li>The sales advisor follows up.</li>
+          </ul>
+          <p class="file">app_v3.py · offer_the_visit_once</p>
+          <p class="code-note">The visit question is spoken once. Offering it again closes the call.</p>
+          <pre>def offer_the_visit_once():
+    """A no to one topic can still hear the visit question one time."""
+    if conversation_memory.get("visit_offered"):
+        return advisor_followup_twiml()
+    conversation_memory["visit_offered"] = True
+    conversation_memory["stage"] = "propose_slot"
+    return Response(content=propose_slot_twiml(), media_type="application/xml")</pre>
+          <p class="file">app_v3.py · polite_stop</p>
+          <p class="code-note">Not ready, confirm later, and a clear no are saved, and the call closes for the sales advisor.</p>
+          <pre>on_visit = conversation_memory.get("stage") in (
+    "propose_slot", "visit_day", "visit_pick_slot",
+)
+if on_visit and not_ready_for_the_visit(user_text):
+    _remember_visit(user_text, "Not ready")
+    return advisor_followup_twiml()
+if on_visit and (
+    defers_the_visit(user_text)
+    or has_not_finalized(user_text)
+    or finished_this_topic(user_text)
+    or is_clear_negative(user_text)
+):
+    if defers_the_visit(user_text):
+        _remember_visit(user_text, "Will check and confirm later")
+    elif is_clear_negative(user_text) and conversation_memory.get("visit_outcome") != "Not ready":
+        _remember_visit(user_text, "Clear no")
+    return advisor_followup_twiml()</pre>
+          <p class="file">app_v3.py · handle_speech, stage visit_when</p>
+          <p class="code-note">After a clear yes, the day and time are stored and the closing line names the sales advisor.</p>
+          <pre>if stage == "visit_when":
+    _store_visit_when(user_text)
+    return advisor_followup_twiml(visit_close_line())</pre>
+        </section>
+
+        <section class="panel" id="speak" hidden>
+          <p class="where">server.py · speak_reply</p>
+          <h2>Agent speaks</h2>
+                    <ul>
+            <li>Bulbul speaks one clause at a time.</li>
+            <li>The first audio chunk is sent as soon as it exists, so the caller hears the first words before the rest of the file is ready.</li>
+            <li>Neerja speaks only when Bulbul returns no audio.</li>
+          </ul>
+          <p class="file">local_call/server.py · speak_reply</p>
+          <p class="code-note">The first piece of audio is sent as soon as it exists. Neerja speaks the same line only when Bulbul returns nothing.</p>
+          <pre>stream = open_bulbul_stream(spoken, language)
+first, pending = first_audio_chunk(stream)
+if not first:
+    audio = await neerja_audio(english)
+    return Response(content=audio, media_type="audio/mpeg")
+return StreamingResponse(
+    _remembering_chunks(stream, first, pending, turn.position),
+    media_type="audio/wav",
+)</pre>
+        </section>
+
+        <section class="panel" id="save" hidden>
+          <p class="where">server.py · _save_and_score · customer_memory.py · save_browser</p>
+          <h2>Save the call</h2>
+                    <ul>
+            <li>Hang up writes the browser card: the name, language, part of Bengaluru, configuration, purpose, project, and visit.</li>
+            <li>The next follow-up in this browser reads that card.</li>
+            <li>A call where the customer never spoke does not replace it.</li>
+          </ul>
+          <p class="file">local_call/server.py · _save_and_score</p>
+          <p class="code-note">Hang up writes this browser's card, saves the call, and writes the scorecard.</p>
+          <pre>def _save_and_score():
+    save_browser(
+        app_v3.conversation_memory.get("browser_id") or "",
+        app_v3.conversation_memory,
+        call_log.turns,
+        call_log.call_id,
+        call_log.started_at,
+    )
+    path = call_log.save(RUNS)
+    record = call_log.as_dict()
+    result = evaluate_saved_call(record, RUNS, project_facts(record))
+    return {"saved": True, "call_id": record["call_id"], "scorecard": result["scorecard"]}</pre>
+        </section>
+
+        <section class="panel" id="dashboard" hidden>
+          <p class="where">calls.html · dashboard.py</p>
+          <h2>Dashboard</h2>
+                    <ul>
+            <li>Call dashboard lists the saved calls, newest first.</li>
+            <li>Open one to read the details kept for the sales advisor, then the recording, the transcript, the price, and the timing.</li>
+          </ul>
+          <p class="file">local_call/calls.html</p>
+          <p class="code-note">These are the lines on the opened call for the sales advisor.</p>
+          <pre>[
+  ["Language", call.language],
+  ["Part of Bengaluru", call.part],
+  ["Place", call.place],
+  ["Project discussed", call.project],
+  ["Purpose", call.purpose],
+  ["Configuration", call.configuration],
+  ["Visit", call.visit],
+  ["Visit Date", call.visit_day],
+  ["Visit Slot", call.visit_time]
+].forEach(([label, value]) => facts.append(fact(label, value)));</pre>
+        </section>
+
+        <section class="panel" id="score" hidden>
+          <p class="where">evaluate.py · judge.py · scorecard.py</p>
+          <h2>Score</h2>
+                    <ul>
+            <li>After the call is saved, the measured score and the judge are written into a scorecard.</li>
+            <li>The judge reads the finished call.</li>
+            <li>It does not speak to the customer.</li>
+          </ul>
+          <p class="file">local_call/evaluate.py · evaluate_saved_call</p>
+          <p class="code-note">Measuring and judging happen after the call is saved. The judge is not a voice on the call.</p>
+          <pre>def evaluate_saved_call(record, runs_dir, facts, poster=None):
+    measured = score_measured(record)
+    judged = judge_call(record, facts, poster=poster)
+    path = write_scorecard(record, measured, judged, runs_dir)
+    return {"measured": measured, "judged": judged, "scorecard": path.name}</pre>
+          <p class="file">local_call/scorecard.py · write_scorecard</p>
+          <p class="code-note">The scorecard is saved beside the call, named from the call id.</p>
+          <pre>def write_scorecard(record, measured, judged, runs_dir):
+    path = runs_dir / f"{record.get('call_id')}_scorecard.md"
+    path.write_text(render_scorecard(record, measured, judged), encoding="utf-8")
+    return path</pre>
+        </section>
+      </article>
+    </div>
+  </main>
+  <script>
+    const steps = document.querySelectorAll("button.step");
+    const panels = document.querySelectorAll(".panel");
+    function show(id) {
+      panels.forEach((panel) => {
+        panel.hidden = panel.id !== id;
+      });
+      steps.forEach((step) => {
+        step.setAttribute("aria-pressed", step.dataset.step === id ? "true" : "false");
+      });
+      const shown = document.getElementById(id);
+      if (shown && window.matchMedia("(max-width: 860px)").matches) {
+        shown.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+    steps.forEach((step) => {
+      step.addEventListener("click", () => show(step.dataset.step));
+    });
+  </script>
+</body>
+</html>
