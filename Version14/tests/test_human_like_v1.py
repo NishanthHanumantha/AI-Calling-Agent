@@ -1417,7 +1417,8 @@ def test_project_no_and_no_details_close_on_the_visit_day():
     spoken, _, stage = _turn("No, I'm not interested.")
     assert CALLS == []
     assert stage == "closed"
-    assert "call you back" in spoken.lower()
+    assert "sales advisor" in spoken.lower()
+    assert app_v3.conversation_memory["visit_outcome"] == "Clear no"
     assert "?" not in spoken
 
     app_v3.reset_memory()
@@ -2165,7 +2166,7 @@ _VISIT = {
         ("answer_faq", "I see.", _PURPOSE, "answer_faq", "location", "purpose-kept"),
         ("answer_faq", "Maybe.", _PURPOSE, "answer_faq", "location", "purpose-open"),
         ("propose_slot", "Yes.", _VISIT, "visit_when", "date and time", ""),
-        ("propose_slot", "No.", _VISIT, "closed", "call you back", ""),
+        ("propose_slot", "No.", _VISIT, "closed", "sales advisor", ""),
         ("propose_slot", "Hmm.", _VISIT, "propose_slot", "leave it for now", ""),
         ("propose_slot", "Maybe.", _VISIT, "visit_when", "date and time", ""),
     ],

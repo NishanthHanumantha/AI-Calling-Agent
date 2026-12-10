@@ -462,8 +462,8 @@ def test_not_now_on_a_visit_asks_again_next_time():
     assert "preferred not to go ahead" not in opening.lower()
     app_v3.conversation_memory["stage"] = "greeting"
     resume = app_v3._resume_line()
-    assert "not yet ready for the visit" in resume.lower()
-    assert "SOBHA One World" in resume
+    assert resume == "Would you like to schedule a site visit to SOBHA One World?"
+    assert "not yet ready" not in resume.lower()
     assert "leave it there" not in resume.lower()
     assert app_v3.conversation_memory["stage"] == "propose_slot"
     app_v3.conversation_memory.update({
@@ -489,6 +489,99 @@ def test_not_now_on_a_visit_asks_again_next_time():
     ) == "SOBHA Townpark. 4 BHK Grande is 2203 to 2846 sq. ft."
     assert app_v3._customer_name_from(app_v3._split_glued_introduction("Amraksha.")) == "Raksha"
     assert app_v3._split_glued_introduction("Amrita.") == "Amrita."
+
+
+def test_an_undecided_visit_is_offered_again():
+    app_v3.conversation_memory.update({
+        "stage": "propose_slot",
+        "visit_offered": True,
+        "returning": True,
+        "customer_name": "Rakshit",
+        "active_project_ids": ["sobha-neopolis", "sobha-ayana"],
+        "last_agent_question": (
+            "Would you like to schedule a site visit to SOBHA Neopolis and SOBHA Ayana?"
+        ),
+    })
+    spoken = _say("Uh, I haven't decided it yet. I will look into it.")
+    assert app_v3.conversation_memory["visit_outcome"] == "Not ready"
+    app_v3.conversation_memory.update({
+        "stage": "propose_slot",
+        "visit_outcome": None,
+        "visit_offered": True,
+        "last_agent_question": (
+            "Would you like to schedule a site visit to SOBHA Neopolis and SOBHA Ayana?"
+        ),
+    })
+    looking = _say("I am looking into it.")
+    assert app_v3.conversation_memory["visit_outcome"] == "Not ready"
+    assert "call you back" in looking.lower()
+    app_v3.conversation_memory.update({
+        "stage": "propose_slot",
+        "visit_outcome": None,
+        "visit_offered": True,
+        "last_agent_question": (
+            "Would you like to schedule a site visit to SOBHA Neopolis and SOBHA Ayana?"
+        ),
+    })
+    projects = _say("I need to look into the projects.")
+    assert app_v3.conversation_memory["visit_outcome"] == "Not ready"
+    assert "call you back" in projects.lower()
+    assert "call you back" in spoken.lower()
+    assert "sales advisor" not in spoken.lower()
+    opening = app_v3.opening_line()
+    assert "discussed SOBHA Neopolis and SOBHA Ayana" in opening
+    assert "preferred not to go ahead" not in opening.lower()
+    app_v3.conversation_memory["stage"] = "greeting"
+    resume = app_v3._resume_line()
+    assert resume == (
+        "Would you like to schedule a site visit to SOBHA Neopolis and SOBHA Ayana?"
+    )
+    assert app_v3.conversation_memory["stage"] == "propose_slot"
+
+
+def test_a_clear_no_is_not_called_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(customer_memory, "BROWSERS", tmp_path)
+    app_v3.conversation_memory.update({
+        "stage": "propose_slot",
+        "visit_offered": True,
+        "customer_name": "Rakshit",
+        "active_project_ids": ["sobha-neopolis", "sobha-ayana"],
+        "last_agent_question": (
+            "Would you like to schedule a site visit to SOBHA Neopolis and SOBHA Ayana?"
+        ),
+    })
+    spoken = _say("No thanks.")
+    assert app_v3.conversation_memory["visit_outcome"] == "Clear no"
+    assert "sales advisor" in spoken.lower()
+    assert "call you back" not in spoken.lower()
+    assert "leave it there" not in spoken.lower()
+    token = "f" * 32
+    customer_memory.save_browser(
+        token,
+        {
+            "customer_name": "Rakshit",
+            "customer_part": "East",
+            "customer_place": "Panathur",
+            "active_project_ids": ["sobha-neopolis", "sobha-ayana"],
+            "visit_outcome": "Clear no",
+        },
+        [{"customer": "No thanks.", "reply": spoken}],
+    )
+    brief = customer_memory.continue_brief(
+        customer_memory.load_browser(token),
+        ["SOBHA Neopolis", "SOBHA Ayana"],
+    )
+    assert brief["finished"] is True
+    assert brief["label"] == ""
+    assert brief["detail"] == "The visit was declined. Our sales advisor will follow up."
+    shown = {item["label"]: item["value"] for item in brief["facts"]}
+    assert shown["Site visit"] == "A clear no to the visit was saved."
+    line = app_v3.begin_browser_call(token, fresh=False)
+    assert "sales advisor" in line.lower()
+    assert "preferred not to go ahead" not in line.lower()
+    assert "good time" not in line.lower()
+    assert app_v3.conversation_memory["stage"] == "closed"
+    assert "<Hangup" in app_v3._start_twiml(line)
 
 
 def test_a_yes_without_a_date_is_kept():

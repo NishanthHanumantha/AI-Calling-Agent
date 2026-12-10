@@ -102,7 +102,7 @@ class Flow:
         x = inches(0.04)
         y = self.y
         for kind, label in LEGEND:
-            label_w = inches(face.getlength(label) / 72 + 0.12)
+            label_w = inches(face.getlength(label) / 72 + 0.28)
             if x + sw + label_w > self.w - inches(0.04):
                 x = inches(0.04)
                 y += row_h
@@ -730,6 +730,157 @@ def figure_caller():
         pt=12,
         bold=True,
     )
+    return flow
+
+
+def figure_followup():
+    """Figure 8. A follow-up reads the saved card, then continues only when the visit is still open."""
+    flow = Flow("Figure 8")
+    flow.legend()
+    flow.full(
+        "navy",
+        "The first page starts a fresh call and speaks today’s greeting. When the customer has spoken, the card is saved in this browser. A silent call leaves the earlier card alone.",
+    )
+    flow.down()
+    flow.full(
+        "teal",
+        "The follow-up page lists the saved details: name, calls, last call, language, part of Bengaluru, location, configuration, purpose, budget, projects, the site visit, and a callback.",
+    )
+    flow.down()
+    flow.full("cream", "Is the visit finished?")
+    centers = flow.fork(
+        [
+            (
+                "green",
+                "Clear yes, with a day and a time. The button is hidden. The visit is already noted. Have a good day.",
+                "Booked",
+            ),
+            (
+                "green",
+                "The button is hidden. Our sales advisor will get in touch. Have a good day. There is no further call.",
+                "Clear no",
+            ),
+            (
+                "teal",
+                "Continue Second call as the name, then Third and Fourth. Hi, this is Sobha Limited calling again.",
+                "Still open",
+            ),
+        ]
+    )
+    open_cx = centers[2]
+    rail = flow.y + inches(0.22)
+    flow.line(open_cx, flow.y, open_cx, rail, arrow=False)
+    flow.line(open_cx, rail, flow.w // 2, rail, arrow=False)
+    flow.y = rail
+    flow.down(0.12)
+    flow.full("cream", "Where did the last call stop?", width=inches(4.2))
+    items = [
+        (
+            "Beginning",
+            "Stopped at the greeting. Ask if now is a good time, then the first open question.",
+        ),
+        (
+            "Qualification",
+            "Part of Bengaluru, configuration, purpose, or place is still open. Ask that next question.",
+        ),
+        (
+            "Project questions",
+            "A project in focus continues. A project that was only offered is offered again.",
+        ),
+        (
+            "Visit",
+            "Not ready or will check offers the visit again. A yes without a date fixes the day and time.",
+        ),
+    ]
+    gap = inches(0.1)
+    col = (flow.w - gap * 3) // 4
+    body_h = max(flow._h(body, col, 11, False) for _, body in items) + inches(0.18)
+    header = max(flow._h(title, col, 11, True) for title, _ in items)
+    top = flow.y + inches(0.36)
+    card_centers = []
+    for index, (title, body) in enumerate(items):
+        x = index * (col + gap)
+        flow._box("cream", x, top, col, header, title, 11, True, radius=7000, shadow=False)
+        flow._box("teal", x, top + header, col, body_h, body, 11, False, radius=7000, shadow=False)
+        card_centers.append(x + col // 2)
+    flow.line(flow.w // 2, flow.y, flow.w // 2, top, arrow=False)
+    flow.line(card_centers[0], top, card_centers[-1], top, arrow=False)
+    for cx in card_centers:
+        flow.line(cx, top, cx, top + inches(0.06))
+    flow.y = top + header + body_h
+    flow.down()
+    flow.full(
+        "navy",
+        "The call continues at the first unfinished step. A stored answer is not asked again.",
+    )
+    return flow
+
+
+def figure_rag():
+    """Figure 9. A brochure answer is retrieved before the model may speak."""
+    flow = Flow("Figure 9")
+    flow.legend()
+    flow.full("navy", "A project question the card does not answer.")
+    flow.down()
+    flow.full("cream", "Is the fact already on the project card?")
+    centers = flow.fork(
+        [
+            (
+                "green",
+                "Price, location, or size. The card’s line is spoken. The brochure is not searched.",
+                "On the card",
+            ),
+            (
+                "teal",
+                "Search only the brochures of the projects now in focus.",
+                "Not on the card",
+            ),
+        ]
+    )
+    open_cx = centers[1]
+    rail = flow.y + inches(0.22)
+    flow.line(open_cx, flow.y, open_cx, rail, arrow=False)
+    flow.line(open_cx, rail, flow.w // 2, rail, arrow=False)
+    flow.y = rail
+    flow.down(0.12)
+    flow.full(
+        "teal",
+        "Each brochure is split into overlapping passages of about 900 characters. The customer’s words are extended with the project names, or with the topic.",
+    )
+    flow.down()
+    flow.full(
+        "slate",
+        "Scored on this machine: word match 0.55, shared words 0.25, and topic 0.20.",
+    )
+    score = flow.records[-1]
+    extra = inches(0.16)
+    score["h"] += extra
+    flow.y += extra
+    flow.down()
+    flow.full("cream", "Does a passage score at least 0.08?")
+    centers = flow.fork(
+        [
+            (
+                "green",
+                "Amenities the passage does not support. The amenity details are not confirmed. The model is not called. SOBHA Townpark amenities stay written.",
+                "Not supported",
+            ),
+            (
+                "rose",
+                "At most four passages, capped at 2,200 characters, are given to Sarvam with the project card.",
+                "Retrieved",
+            ),
+        ]
+    )
+    open_cx = centers[1]
+    rail = flow.y + inches(0.22)
+    flow.line(open_cx, flow.y, open_cx, rail, arrow=False)
+    flow.line(open_cx, rail, flow.w // 2, rail, arrow=False)
+    flow.y = rail
+    flow.down(0.12)
+    flow.full("teal", "The script checks the answer before it is spoken.")
+    flow.down()
+    flow.full("navy", "The customer hears one checked line.")
     return flow
 
 

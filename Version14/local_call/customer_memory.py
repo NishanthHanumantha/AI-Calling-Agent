@@ -316,13 +316,19 @@ def continue_brief(card: dict, project_names=None, pending_names=None) -> dict:
     outcome = preferences.get("visit_outcome")
     day = (preferences.get("visit_day") or "").strip()
     slot = (preferences.get("selected_slot") or "").strip()
-    finished = outcome == "Clear yes" and bool(day) and bool(slot)
-    if finished:
-        project = next((spoken for spoken in (project_names or []) if spoken), "")
-        target = f" to {project}" if project else ""
-        detail = f"A visit{target} is already arranged for {day}, {slot}."
+    booked = outcome == "Clear yes" and bool(day) and bool(slot)
+    declined = outcome == "Clear no"
+    if booked or declined:
+        if declined:
+            detail = "The visit was declined. Our sales advisor will follow up."
+            visit_value = "A clear no to the visit was saved."
+        else:
+            project = next((spoken for spoken in (project_names or []) if spoken), "")
+            target = f" to {project}" if project else ""
+            detail = f"A visit{target} is already arranged for {day}, {slot}."
+            visit_value = detail
         facts = saved_facts(card, project_names, pending_names)
-        facts.append({"label": "Site visit", "value": detail})
+        facts.append({"label": "Site visit", "value": visit_value})
         callback = (preferences.get("callback_when") or "").strip()
         if callback:
             facts.append({"label": "Callback", "value": callback})
@@ -336,8 +342,6 @@ def continue_brief(card: dict, project_names=None, pending_names=None) -> dict:
         }
     if outcome == "Clear yes":
         visit = "A clear yes to the visit was saved."
-    elif outcome == "Clear no":
-        visit = "A clear no to the visit was saved."
     elif outcome == "Will check and confirm later":
         visit = "Will check and confirm later was saved."
     elif outcome == "Not ready":

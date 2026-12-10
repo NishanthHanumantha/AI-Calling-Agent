@@ -1600,6 +1600,7 @@ def needs_time(text):
 
 ADVISOR_CLOSE = "Okay. I will call you back regarding this. Have a good day."
 DATE_CALLBACK_CLOSE = "Okay. I will call you back to fix a date and time. Have a good day."
+SALES_ADVISOR_CLOSE = "I will have our sales advisor get in touch with you. Have a good day."
 SHARE_CLOSE = "I will arrange to share the details of the project with you. Have a good day."
 
 
@@ -1613,14 +1614,18 @@ def refuses_details(text):
 
 
 def not_ready_for_the_visit(text):
-    """'Not now' puts the visit off. It is not a refusal of the project."""
+    """'Not now' or an undecided visit puts it off. It is not a refusal of the project."""
     low = re.sub(r"[^a-z'\s]", " ", (text or "").lower())
     low = re.sub(r"\s+", " ", low).strip()
     if is_not_interested(low) or "no thanks" in low or "not interested" in low:
         return False
+    if defers_the_visit(text):
+        return False
     if low in {"not now", "no not now", "not yet", "no not yet"}:
         return True
-    if needs_time(text):
+    if needs_time(text) or catalog.undecided(text):
+        return True
+    if re.search(r"\blook(?:ing)? into (?:it|the projects?|this)\b", low):
         return True
     return re.search(
         r"\b(?:still\s+)?need(?:s)?(?:\s+(?:more|some|a little|a bit))?\s+time\b",
@@ -1642,7 +1647,7 @@ def defers_the_visit(text):
     ):
         return True
     return "later" in low and re.search(
-        r"\blook into (?:it|the project|this)\b",
+        r"\blook(?:ing)? into (?:it|the projects?|this)\b",
         low,
     ) is not None
 
@@ -5728,7 +5733,8 @@ def opening_line():
             "Is now a good time to continue?"
         )
     if outcome == "Clear no":
-        return f"{lead} Last time you preferred not to go ahead. Is now a good time to continue?"
+        conversation_memory["stage"] = "closed"
+        return f"{lead} {SALES_ADVISOR_CLOSE}"
     if outcome == "Will check and confirm later":
         target = project or "the project"
         return (
@@ -5765,7 +5771,6 @@ def _resume_line():
         conversation_memory["stage"] = "closed"
         return f"Your visit to {target} is already noted{_noted_when()}. Have a good day."
     if outcome == "Not ready":
-        target = project or "the project"
         if not conversation_memory.get("active_project_ids"):
             conversation_memory["active_project_ids"] = list(
                 conversation_memory.get("pending_project_ids") or []
@@ -5773,13 +5778,10 @@ def _resume_line():
         conversation_memory["stage"] = "propose_slot"
         conversation_memory["visit_offered"] = True
         conversation_memory["catalog_done"] = True
-        return (
-            f"Last time you were not yet ready for the visit. "
-            f"Is this a good time for you to visit {target}?"
-        )
+        return visit_schedule_question()
     if outcome == "Clear no":
         conversation_memory["stage"] = "closed"
-        return "Last time you preferred not to go ahead. I will leave it there. Have a good day."
+        return SALES_ADVISOR_CLOSE
     if outcome == "Will check and confirm later":
         if not conversation_memory.get("active_project_ids"):
             conversation_memory["active_project_ids"] = list(
@@ -5959,12 +5961,14 @@ def polite_stop(user_text):
     """Close when the customer is done with the project, the visit, or any details."""
     if wants_a_callback(user_text):
         return ask_or_confirm_callback(user_text)
-    if declines_the_project(user_text) or refuses_details(user_text):
+    if refuses_details(user_text):
         return advisor_followup_twiml()
     on_visit = conversation_memory.get("stage") in (
         "propose_slot", "visit_day", "visit_pick_slot",
     )
     if on_visit and not_ready_for_the_visit(user_text):
+        if conversation_memory.get("visit_outcome") == "Clear yes":
+            return None
         _remember_visit(user_text, "Not ready")
         return advisor_followup_twiml()
     if on_visit and (
@@ -5977,6 +5981,9 @@ def polite_stop(user_text):
             _remember_visit(user_text, "Will check and confirm later")
         elif is_clear_negative(user_text) and conversation_memory.get("visit_outcome") != "Not ready":
             _remember_visit(user_text, "Clear no")
+            return advisor_followup_twiml(SALES_ADVISOR_CLOSE)
+        return advisor_followup_twiml()
+    if declines_the_project(user_text):
         return advisor_followup_twiml()
     return None
 
@@ -6198,9 +6205,12 @@ async def handle_speech(request: Request, SpeechResult: str = Form(default="")):
             if is_positive(user_text) or wants_site_visit(user_text):
                 _remember_visit(user_text, "Clear yes")
                 return ask_for_the_visit_time()
+            if not_ready_for_the_visit(user_text):
+                _remember_visit(user_text, "Not ready")
+                return advisor_followup_twiml()
             if is_clear_negative(user_text):
                 _remember_visit(user_text, "Clear no")
-                return advisor_followup_twiml()
+                return advisor_followup_twiml(SALES_ADVISOR_CLOSE)
             held = unmatched_visit_response(user_text)
             if held:
                 return held

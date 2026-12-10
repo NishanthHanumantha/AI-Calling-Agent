@@ -169,7 +169,7 @@ def test_a_declined_name_in_the_south_declines_the_visit():
     )
     expect(
         "No thanks.",
-        "call you back",
+        "sales advisor",
         stage="closed",
         absent=("?",),
         visit_outcome="Clear no",
@@ -474,7 +474,7 @@ def test_ya_through_nope_matches_the_south_investment_call():
     expect("No.", "site visit", "townpark", stage="propose_slot")
     expect(
         "nope",
-        "call you back",
+        "sales advisor",
         stage="closed",
         absent=("?",),
         visit_outcome="Clear no",
@@ -495,7 +495,7 @@ def test_not_really_declines_the_visit():
     })
     expect(
         "Not really.",
-        "call you back",
+        "sales advisor",
         stage="closed",
         absent=("?",),
         visit_outcome="Clear no",
