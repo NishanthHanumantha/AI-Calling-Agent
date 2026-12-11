@@ -511,6 +511,7 @@ class Slide:
         self._tree = []
         self.shapes = ShapeList(self)
         self.background = self
+        self._clicks = []
 
     def next_id(self):
         value = self._id
@@ -576,13 +577,9 @@ def _write(prs, path):
             del files[name]
     count = len(prs.slides)
     for index, slide in enumerate(prs.slides, start=1):
+        rels = _click_rels(slide)
         files[f"ppt/slides/slide{index}.xml"] = _slide(slide)
-        files[f"ppt/slides/_rels/slide{index}.xml.rels"] = _bytes(
-            f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="{PR}">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout7.xml"/>
-</Relationships>"""
-        )
+        files[f"ppt/slides/_rels/slide{index}.xml.rels"] = rels
     rels = files["ppt/_rels/presentation.xml.rels"].decode("utf-8")
     rels = re.sub(r'<Relationship [^>]*relationships/slide"[^>]*/>', "", rels)
     added = "".join(
@@ -609,9 +606,10 @@ def _write(prs, path):
     if "docProps/core.xml" in files:
         core = files["docProps/core.xml"].decode("utf-8")
         core = re.sub(r"<dc:title>.*?</dc:title>", "<dc:title>Sobha AI calling agent</dc:title>", core)
+        subject = _esc(prs.core_properties.subject or "How the agent works")
         core = re.sub(
             r"<dc:subject>.*?</dc:subject>",
-            "<dc:subject>How the agent works, 4 December 2026</dc:subject>",
+            f"<dc:subject>{subject}</dc:subject>",
             core,
         )
         files["docProps/core.xml"] = core.encode("utf-8")
@@ -725,6 +723,26 @@ def _copy_october_theme(files):
         ]
         for name in names:
             files[name] = package.read(name)
+
+
+def _click_rels(slide):
+    lines = [
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout7.xml"/>'
+    ]
+    for offset, (element, target) in enumerate(getattr(slide, "_clicks", []), start=2):
+        rid = f"rId{offset}"
+        cnv = element.find(".//" + qn("p:cNvPr"))
+        link = etree.SubElement(cnv, qn("a:hlinkClick"))
+        link.set(qn("r:id"), rid)
+        link.set("action", "ppaction://hlinksldjump")
+        lines.append(
+            f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slide{int(target)}.xml"/>'
+        )
+    body = "".join(lines)
+    return _bytes(
+        f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="{PR}">{body}</Relationships>"""
+    )
 
 
 def _slide(slide):
