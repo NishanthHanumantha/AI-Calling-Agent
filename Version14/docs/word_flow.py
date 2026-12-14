@@ -180,26 +180,32 @@ class Flow:
         self._box("pill", cx - w // 2, y, w, h, text, 11, True, radius=18000, shadow=False)
         return w
 
-    def fork(self, pairs):
-        """pairs: (kind, text, label) for each column. Places them under the cursor."""
+    def fork(self, pairs, stem=True):
+        """pairs: (kind, text, label) for each column. Places them under the cursor.
+
+        A blank label draws the branch without a pill. stem=False starts the split
+        at the top of the figure, with no line hanging above it.
+        """
         gap = inches(0.16)
         n = len(pairs)
         col = (self.w - gap * (n - 1)) // n
         heights = [self._h(text, col, 12, kind == "cream") for kind, text, _ in pairs]
         height = max(heights)
-        top = self.y + inches(0.46)
+        top = self.y + inches(0.46 if stem else 0.28)
         centers = []
         for i, (kind, text, label) in enumerate(pairs):
             x = i * (col + gap)
             cx = x + col // 2
             centers.append(cx)
             self._box(kind, x, top, col, height, text, 12, kind == "cream")
-        rail = self.y + inches(0.16)
-        self.line(self.w // 2, self.y, self.w // 2, rail, arrow=False)
+        rail = self.y + inches(0.16 if stem else 0)
+        if stem:
+            self.line(self.w // 2, self.y, self.w // 2, rail, arrow=False)
         self.line(centers[0], rail, centers[-1], rail, arrow=False)
         for cx, (_, _, label) in zip(centers, pairs):
             self.line(cx, rail, cx, top)
-            self.pill(cx, rail + inches(0.02), label)
+            if label:
+                self.pill(cx, rail + inches(0.02), label)
         self._cols = centers
         self.y = top + height
         return centers
